@@ -1,0 +1,160 @@
+import { NextResponse } from 'next/server';
+import { sql } from '@/lib/db';
+
+export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+
+    const [competencia] = await sql`SELECT * FROM competencias WHERE id = ${id}`;
+    if (!competencia) return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
+
+    const [contrato] = await sql`SELECT * FROM contratos_gestao WHERE id = ${competencia.contrato_id}`;
+    const [conciliacao] = await sql`SELECT * FROM vw_motor_conciliacao_mensal WHERE competencia_id = ${id}`;
+    const repasses = await sql`SELECT * FROM repasses_entradas WHERE competencia_id = ${id} ORDER BY data_credito ASC`;
+    const contas = await sql`SELECT * FROM resumo_bancario_contas WHERE competencia_id = ${id} ORDER BY ordem ASC, finalidade ASC`;
+    const rubricas = await sql`SELECT * FROM execucao_rubricas WHERE competencia_id = ${id} ORDER BY grupo ASC, ordem ASC, nome_rubrica ASC`;
+    const lancamentos = await sql`
+      SELECT l.*, a.tipo_alerta
+      FROM lancamentos_despesas l
+      LEFT JOIN vw_alertas_inconsistencias a ON a.lancamento_id = l.id
+      WHERE l.competencia_id = ${id}
+      ORDER BY l.data_pagamento ASC, l.criado_em ASC
+    `;
+    const divergencias = await sql`SELECT * FROM conciliacao_divergencias WHERE competencia_id = ${id}`;
+    const logs = await sql`SELECT * FROM audit_logs WHERE competencia_id = ${id} ORDER BY criado_em DESC LIMIT 150`;
+
+    return NextResponse.json({
+      contrato,
+      competencia,
+      conciliacao,
+      repasses,
+      contas,
+      rubricas,
+      lancamentos,
+      divergencias,
+      logs,
+    });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    const body = await req.json();
+    const resp = body.responsavel || 'Operador não identificado';
+
+    if (body.acao === 'add_repasse') {
+      await sql`
+        INSERT INTO repasses_entradas (competencia_id, data_credito, descricao, valor, responsavel_registro)
+        VALUES (${id}, ${body.data_credito}, ${body.descricao || 'Repasse Contrato de Gestão'}, ${Number(body.valor || 0)}, ${resp})
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.acao === 'add_conta') {
+      await sql`
+        INSERT INTO resumo_bancario_contas (
+          competencia_id, finalidade, tipo_conta, numero_conta,
+          saldo_inicial, entradas, saidas, receitas_financeiras, saldo_final, responsavel_registro
+        ) VALUES (
+          ${id}, ${body.finalidade}, ${body.tipo_conta}, ${body.numero_conta || ''},
+          ${Number(body.saldo_inicial || 0)}, ${Number(body.entradas || 0)}, ${Number(body.saidas || 0)},
+          ${Number(body.receitas_financeiras || 0)}, ${Number(body.saldo_final || 0)}, ${resp}
+        )
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.acao === 'add_rubrica') {
+      await sql`
+        INSERT INTO execucao_rubricas (
+          competencia_id, grupo, nome_rubrica, custo_mensal_previsto, valor_executado, responsavel_registro
+        ) VALUES (
+          ${id}, ${body.grupo}, ${body.nome_rubrica},
+          ${Number(body.custo_mensal_previsto || 0)}, ${Number(body.valor_executado || 0)}, ${resp}
+        )
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.acao === 'add_lancamento') {
+      await sql`
+        INSERT INTO lancamentos_despesas (
+          competencia_id, rubrica_id, data_pagamento, tipo_documento, numero_documento,
+          favorecido_informado, fluxo_caixa_categoria, valor_despesa, meio_conciliacao,
+          observacao_conciliacao, status_revisao, responsavel_registro
+        ) VALUES (
+          ${id}, ${body.rubrica_id || null}, ${body.data_pagamento}, ${body.tipo_documento || ''},
+          ${body.numero_documento || ''}, ${body.favorecido_informado}, ${body.fluxo_caixa_categoria || ''},
+          ${Number(body.valor_despesa || 0)}, ${body.meio_conciliacao || ''},
+          ${body.observacao_conciliacao || ''}, 'conferido', ${resp}
+        )
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.acao === 'status_lancamento') {
+      await sql`
+        UPDATE lancamentos_despesas
+        SET status_revisao = ${body.status_revisao},
+            motivo_glosa = ${body.motivo_glosa || null},
+            responsavel_registro = ${resp}
+        WHERE id = ${body.lancamento_id} AND competencia_id = ${id}
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.acao === 'excluir_item') {
+      if (body.tabela === 'lancamentos_despesas') {
+        await sql`UPDATE lancamentos_despesas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
+        await sql`DELETE FROM lancamentos_despesas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      } else if (body.tabela === 'execucao_rubricas') {
+        await sql`UPDATE execucao_rubricas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
+        await sql`DELETE FROM execucao_rubricas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      } else if (body.tabela === 'resumo_bancario_contas') {
+        await sql`UPDATE resumo_bancario_contas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
+        await sql`DELETE FROM resumo_bancario_contas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      } else if (body.tabela === 'repasses_entradas') {
+        await sql`DELETE FROM repasses_entradas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.acao === 'salvar_divergencia') {
+      await sql`
+        INSERT INTO conciliacao_divergencias (
+          competencia_id, eixo, valor_planilha_d, valor_planilha_k, justificativa, responsavel_registro
+        ) VALUES (
+          ${id}, ${body.eixo}, ${Number(body.valor_planilha_d || 0)}, ${Number(body.valor_planilha_k || 0)},
+          ${body.justificativa || ''}, ${resp}
+        )
+        ON CONFLICT (competencia_id, eixo) DO UPDATE SET
+          valor_planilha_d = EXCLUDED.valor_planilha_d,
+          valor_planilha_k = EXCLUDED.valor_planilha_k,
+          justificativa = EXCLUDED.justificativa,
+          responsavel_registro = EXCLUDED.responsavel_registro
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.acao === 'salvar_parecer') {
+      await sql`
+        UPDATE competencias
+        SET parecer_tipo = ${body.parecer_tipo},
+            valor_retencao_recomendada = ${Number(body.valor_retencao_recomendada || 0)},
+            observacoes_variacao_anormal = ${body.observacoes_variacao_anormal || ''},
+            texto_conclusao = ${body.texto_conclusao || ''},
+            responsavel_parecer = ${resp},
+            status = ${body.status || 'fechado'}
+        WHERE id = ${id}
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    return NextResponse.json({ error: 'Ação inválida' }, { status: 400 });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
