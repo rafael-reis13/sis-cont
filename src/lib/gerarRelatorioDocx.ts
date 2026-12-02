@@ -155,7 +155,7 @@ export async function exportarRelatorioDocx(dados: any) {
             ])
           ),
 
-          new Paragraph({ text: "6. QUADRO DE DIVERGÊNCIAS E JUSTIFICATIVAS", heading: HeadingLevel.HEADING_2, spacing: HeadingLevel.HEADING_2, }),
+          new Paragraph({ text: "6. QUADRO DE DIVERGÊNCIAS E JUSTIFICATIVAS", heading: HeadingLevel.HEADING_2, spacing: { before: 200 } }),
           criarTabelaSimples(
             ["Eixo", "Rubrica", "Fluxo de Caixa", "Diferença", "Justificativa"],
             (divergencias || []).map((dv: any) => [
