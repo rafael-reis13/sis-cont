@@ -95,9 +95,28 @@ export async function exportarRelatorioDocx(dados: any) {
             ],
           }),
 
-          new Paragraph({ text: "1. IDENTIFICAÇÃO DO CONTRATO, ORGANIZAÇÃO SOCIAL E UNIDADE", heading: HeadingLevel.HEADING_2 }),
+          new Paragraph({ text: "1. IDENTIFICAÇÃO DO CONTRATO, ORGANIZAÇÃO SOCIAL E UNIDADES", heading: HeadingLevel.HEADING_2 }),
           new Paragraph({ children: [new TextRun({ text: "Organização Social: ", bold: true }), new TextRun(`${contrato?.os_razao_social || "-"} — CNPJ: ${contrato?.os_cnpj || "-"}`)] }),
-          new Paragraph({ children: [new TextRun({ text: "Unidade / Secretaria: ", bold: true }), new TextRun(`${contrato?.unidade_nome || "-"} — CNPJ: ${contrato?.unidade_cnpj || "-"}`)] }),
+          new Paragraph({
+            children: [
+              new TextRun({ text: "Escopo desta Competência: ", bold: true }),
+              new TextRun(
+                competencia?.unidade_especifica_nome
+                  ? `${competencia.unidade_especifica_nome} (${competencia.unidade_especifica_cnpj || "CNPJ/CNES não informado"})`
+                  : "Contrato Consolidado (Todas as Unidades)"
+              ),
+            ],
+          }),
+          new Paragraph({
+            children: [
+              new TextRun({ text: "Unidades Vinculadas ao Contrato: ", bold: true }),
+              new TextRun(
+                (dados.unidadesContrato || []).length > 0
+                  ? dados.unidadesContrato.map((u: any) => `${u.nome_unidade}${u.cnpj_cnes ? ` (${u.cnpj_cnes})` : ""}`).join("; ")
+                  : contrato?.unidade_nome || "-"
+              ),
+            ],
+          }),
           new Paragraph({ children: [new TextRun({ text: "Portaria da Comissão: ", bold: true }), new TextRun(`${contrato?.portaria_comissao || "-"} | Gestor: ${contrato?.gestor_responsavel || "-"}`)] }),
           new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: "Teto de Rateio Contratual: ", bold: true }), new TextRun(`${contrato?.teto_rateio_pct ?? 3}%`)] }),
 
