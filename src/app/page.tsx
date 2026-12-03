@@ -23,7 +23,7 @@ export default function SisContPage() {
   const [msg, setMsg] = useState("");
   const [erro, setErro] = useState("");
 
-  // Novo contrato
+  // Novo contrato com múltiplas unidades
   const [novoContrato, setNovoContrato] = useState({
     numero_contrato: "",
     portaria_comissao: "",
@@ -31,10 +31,9 @@ export default function SisContPage() {
     os_cnpj: "",
     os_endereco: "",
     os_site: "",
-    unidade_nome: "",
-    unidade_cnpj: "",
     gestor_responsavel: "",
     teto_rateio_pct: "3.00",
+    unidades: [{ nome_unidade: "", cnpj_cnes: "", endereco: "" }],
   });
 
   // Edição de contrato e competência
@@ -42,6 +41,7 @@ export default function SisContPage() {
   const [editandoComp, setEditandoComp] = useState<any>(null);
 
   const [contratoSelecionadoNovaComp, setContratoSelecionadoNovaComp] = useState("");
+  const [unidadeNovaComp, setUnidadeNovaComp] = useState("CONSOLIDADO");
   const [anoComp, setAnoComp] = useState("2026");
   const [mesComp, setMesComp] = useState("4");
 
@@ -149,7 +149,6 @@ export default function SisContPage() {
     if (competenciaId) carregarCompetencia(competenciaId);
   }, [competenciaId]);
 
-  // Competências filtradas pelo contrato de gestão selecionado
   const competenciasFiltradas = contratos
     .filter((c: any) => filtroContratoId === "TODOS" || c.id === filtroContratoId)
     .flatMap((c: any) =>
@@ -160,10 +159,14 @@ export default function SisContPage() {
       }))
     );
 
+  const unidadesDoContratoNovaComp =
+    contratos.find((c: any) => c.id === contratoSelecionadoNovaComp)?.unidades || [];
+
   function aoTrocarFiltroContrato(novoFiltro: string) {
     setFiltroContratoId(novoFiltro);
     if (novoFiltro !== "TODOS") {
       setContratoSelecionadoNovaComp(novoFiltro);
+      setUnidadeNovaComp("CONSOLIDADO");
     }
     const compsDoFiltro = contratos
       .filter((c: any) => novoFiltro === "TODOS" || c.id === novoFiltro)
@@ -179,15 +182,19 @@ export default function SisContPage() {
   async function criarContrato(e: React.FormEvent) {
     e.preventDefault();
     if (!exigirResponsavel()) return;
+    const unidadesValidas = novoContrato.unidades.filter((u) => u.nome_unidade.trim() !== "");
+    if (unidadesValidas.length === 0) {
+      return setErro("Adicione pelo menos uma unidade vinculada ao contrato.");
+    }
     setMsg("");
     const res = await fetch("/api/contratos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tipo: "contrato", ...novoContrato }),
+      body: JSON.stringify({ tipo: "contrato", ...novoContrato, unidades: unidadesValidas }),
     });
     const data = await res.json();
     if (!res.ok) return setErro(data.error || "Erro ao criar contrato");
-    setMsg("Contrato cadastrado com sucesso.");
+    setMsg(`Contrato cadastrado com ${unidadesValidas.length} unidade(s).`);
     setNovoContrato({
       numero_contrato: "",
       portaria_comissao: "",
@@ -195,30 +202,41 @@ export default function SisContPage() {
       os_cnpj: "",
       os_endereco: "",
       os_site: "",
-      unidade_nome: "",
-      unidade_cnpj: "",
       gestor_responsavel: "",
       teto_rateio_pct: "3.00",
+      unidades: [{ nome_unidade: "", cnpj_cnes: "", endereco: "" }],
     });
     await carregarContratos(competenciaId);
     if (data?.id) {
       setContratoSelecionadoNovaComp(data.id);
       setFiltroContratoId(data.id);
+      setUnidadeNovaComp("CONSOLIDADO");
     }
   }
 
   async function salvarEdicaoContrato(e: React.FormEvent) {
     e.preventDefault();
     if (!exigirResponsavel() || !editandoContrato) return;
+    const unidadesValidas = (editandoContrato.unidades || []).filter(
+      (u: any) => u.nome_unidade && String(u.nome_unidade).trim() !== ""
+    );
+    if (unidadesValidas.length === 0) {
+      return setErro("O contrato precisa ter pelo menos uma unidade.");
+    }
     setMsg("");
     const res = await fetch(`/api/contratos/${editandoContrato.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ alvo: "contrato", responsavel: responsavel.trim(), ...editandoContrato }),
+      body: JSON.stringify({
+        alvo: "contrato",
+        responsavel: responsavel.trim(),
+        ...editandoContrato,
+        unidades: unidadesValidas,
+      }),
     });
     const data = await res.json();
     if (!res.ok) return setErro(data.error || "Erro ao editar contrato");
-    setMsg("Contrato atualizado com sucesso.");
+    setMsg("Contrato e unidades atualizados com sucesso.");
     setEditandoContrato(null);
     await carregarContratos(competenciaId);
     if (competenciaId) await carregarCompetencia(competenciaId);
@@ -226,7 +244,7 @@ export default function SisContPage() {
 
   async function excluirContrato(id: string, numero: string) {
     if (!exigirResponsavel()) return;
-    if (!confirm(`Deseja realmente excluir o Contrato ${numero} e todas as competências/dados vinculados?`)) return;
+    if (!confirm(`Deseja realmente excluir o Contrato ${numero} e todas as unidades/competências vinculadas?`)) return;
     setMsg("");
     const res = await fetch(`/api/contratos/${id}?alvo=contrato`, { method: "DELETE" });
     const data = await res.json();
@@ -251,6 +269,7 @@ export default function SisContPage() {
       body: JSON.stringify({
         tipo: "competencia",
         contrato_id: contratoSelecionadoNovaComp,
+        unidade_id: unidadeNovaComp,
         ano: Number(anoComp),
         mes: Number(mesComp),
       }),
@@ -409,7 +428,7 @@ export default function SisContPage() {
                   <option value="">Selecione uma competência...</option>
                   {competenciasFiltradas.map((comp: any) => (
                     <option key={comp.id} value={comp.id}>
-                      {String(comp.mes).padStart(2, "0")}/{comp.ano} — Contrato {comp.contrato_numero} ({comp.status})
+                      {String(comp.mes).padStart(2, "0")}/{comp.ano} — {comp.unidade_nome || "Consolidado"} ({comp.contrato_numero})
                     </option>
                   ))}
                 </select>
@@ -417,9 +436,13 @@ export default function SisContPage() {
                   <>
                     <button
                       type="button"
-                      onClick={() => setEditandoComp({ ...dados.competencia })}
+                      onClick={() =>
+                        setEditandoComp({
+                          ...dados.competencia,
+                          unidade_id: dados.competencia.unidade_id || "CONSOLIDADO",
+                        })
+                      }
                       className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-xs font-medium"
-                      title="Editar competência"
                     >
                       Editar
                     </button>
@@ -427,7 +450,6 @@ export default function SisContPage() {
                       type="button"
                       onClick={() => excluirCompetencia(dados.competencia.id)}
                       className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
-                      title="Excluir competência"
                     >
                       Excluir
                     </button>
@@ -440,7 +462,10 @@ export default function SisContPage() {
               <p className="text-xs font-semibold text-slate-600">Nova Competência Mensal</p>
               <select
                 value={contratoSelecionadoNovaComp}
-                onChange={(e) => setContratoSelecionadoNovaComp(e.target.value)}
+                onChange={(e) => {
+                  setContratoSelecionadoNovaComp(e.target.value);
+                  setUnidadeNovaComp("CONSOLIDADO");
+                }}
                 className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
               >
                 {contratos.map((c: any) => (
@@ -449,6 +474,20 @@ export default function SisContPage() {
                   </option>
                 ))}
               </select>
+
+              <select
+                value={unidadeNovaComp}
+                onChange={(e) => setUnidadeNovaComp(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50"
+              >
+                <option value="CONSOLIDADO">Escopo: Contrato Consolidado (Todas as Unidades)</option>
+                {unidadesDoContratoNovaComp.map((u: any) => (
+                  <option key={u.id} value={u.id}>
+                    Unidade: {u.nome_unidade}
+                  </option>
+                ))}
+              </select>
+
               <div className="flex gap-2">
                 <select value={mesComp} onChange={(e) => setMesComp(e.target.value)} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm flex-1">
                   {[1,2,3,4,5,6,7,8,9,10,11,12].map((m) => (
@@ -477,9 +516,82 @@ export default function SisContPage() {
                 <input placeholder="Teto Rateio (%)" value={novoContrato.teto_rateio_pct} onChange={(e) => setNovoContrato({ ...novoContrato, teto_rateio_pct: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
                 <input placeholder="Razão Social da OS *" required value={novoContrato.os_razao_social} onChange={(e) => setNovoContrato({ ...novoContrato, os_razao_social: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
                 <input placeholder="CNPJ da OS *" required value={novoContrato.os_cnpj} onChange={(e) => setNovoContrato({ ...novoContrato, os_cnpj: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                <input placeholder="Unidade / Secretaria *" required value={novoContrato.unidade_nome} onChange={(e) => setNovoContrato({ ...novoContrato, unidade_nome: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
-                <input placeholder="Gestor Responsável" value={novoContrato.gestor_responsavel} onChange={(e) => setNovoContrato({ ...novoContrato, gestor_responsavel: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+                <input placeholder="Gestor Responsável" value={novoContrato.gestor_responsavel} onChange={(e) => setNovoContrato({ ...novoContrato, gestor_responsavel: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-3" />
               </div>
+
+              {/* LISTA DINÂMICA DE UNIDADES DO CONTRATO */}
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Unidades Geridas pelo Contrato ({novoContrato.unidades.length}) *
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNovoContrato({
+                        ...novoContrato,
+                        unidades: [...novoContrato.unidades, { nome_unidade: "", cnpj_cnes: "", endereco: "" }],
+                      })
+                    }
+                    className="text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold px-2.5 py-1 rounded"
+                  >
+                    + Adicionar Unidade
+                  </button>
+                </div>
+
+                {novoContrato.unidades.map((u, idx) => (
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      required
+                      placeholder={`Nome da Unidade ${idx + 1} * (ex.: UPA Bacaxá)`}
+                      value={u.nome_unidade}
+                      onChange={(e) => {
+                        const copia = [...novoContrato.unidades];
+                        copia[idx].nome_unidade = e.target.value;
+                        setNovoContrato({ ...novoContrato, unidades: copia });
+                      }}
+                      className="sm:col-span-5 border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      placeholder="CNPJ / CNES"
+                      value={u.cnpj_cnes}
+                      onChange={(e) => {
+                        const copia = [...novoContrato.unidades];
+                        copia[idx].cnpj_cnes = e.target.value;
+                        setNovoContrato({ ...novoContrato, unidades: copia });
+                      }}
+                      className="sm:col-span-3 border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      placeholder="Endereço / Bairro"
+                      value={u.endereco}
+                      onChange={(e) => {
+                        const copia = [...novoContrato.unidades];
+                        copia[idx].endereco = e.target.value;
+                        setNovoContrato({ ...novoContrato, unidades: copia });
+                      }}
+                      className="sm:col-span-3 border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                    <div className="sm:col-span-1 text-right">
+                      {novoContrato.unidades.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNovoContrato({
+                              ...novoContrato,
+                              unidades: novoContrato.unidades.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="text-xs text-red-600 hover:underline font-medium"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
               <button type="submit" className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg">
                 Salvar Contrato
               </button>
@@ -492,9 +604,25 @@ export default function SisContPage() {
                   {contratos.map((c: any) => (
                     <div key={c.id} className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs">
                       <span className="font-medium">{c.numero_contrato}</span>
-                      <span className="text-slate-500 max-w-[180px] truncate">— {c.os_razao_social}</span>
-                      <button type="button" onClick={() => setEditandoContrato({ ...c })} className="text-blue-700 hover:underline font-medium ml-1">Editar</button>
-                      <button type="button" onClick={() => excluirContrato(c.id, c.numero_contrato)} className="text-red-700 hover:underline font-medium">Excluir</button>
+                      <span className="text-slate-500">({(c.unidades || []).length} unid.)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditandoContrato({
+                            ...c,
+                            unidades:
+                              (c.unidades || []).length > 0
+                                ? c.unidades.map((u: any) => ({ ...u }))
+                                : [{ nome_unidade: c.unidade_nome || "", cnpj_cnes: c.unidade_cnpj || "", endereco: c.unidade_endereco || "" }],
+                          })
+                        }
+                        className="text-blue-700 hover:underline font-medium ml-1"
+                      >
+                        Editar
+                      </button>
+                      <button type="button" onClick={() => excluirContrato(c.id, c.numero_contrato)} className="text-red-700 hover:underline font-medium">
+                        Excluir
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -503,7 +631,7 @@ export default function SisContPage() {
           </div>
         </section>
 
-        {/* MODAL / CAIXA DE EDIÇÃO DE CONTRATO */}
+        {/* CAIXA DE EDIÇÃO DE CONTRATO COM MÚLTIPLAS UNIDADES */}
         {editandoContrato && (
           <form onSubmit={salvarEdicaoContrato} className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 space-y-3">
             <div className="flex justify-between items-center">
@@ -516,9 +644,78 @@ export default function SisContPage() {
               <input value={editandoContrato.teto_rateio_pct ?? 3} onChange={(e) => setEditandoContrato({ ...editandoContrato, teto_rateio_pct: e.target.value })} placeholder="Teto Rateio (%)" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
               <input required value={editandoContrato.os_razao_social || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, os_razao_social: e.target.value })} placeholder="Razão Social da OS *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
               <input required value={editandoContrato.os_cnpj || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, os_cnpj: e.target.value })} placeholder="CNPJ da OS *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
-              <input required value={editandoContrato.unidade_nome || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, unidade_nome: e.target.value })} placeholder="Unidade / Secretaria *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
-              <input value={editandoContrato.gestor_responsavel || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, gestor_responsavel: e.target.value })} placeholder="Gestor Responsável" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
+              <input value={editandoContrato.gestor_responsavel || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, gestor_responsavel: e.target.value })} placeholder="Gestor Responsável" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm sm:col-span-3" />
             </div>
+
+            <div className="bg-white border border-blue-200 rounded-lg p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">Unidades do Contrato ({(editandoContrato.unidades || []).length})</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditandoContrato({
+                      ...editandoContrato,
+                      unidades: [...(editandoContrato.unidades || []), { nome_unidade: "", cnpj_cnes: "", endereco: "" }],
+                    })
+                  }
+                  className="text-xs bg-blue-600 text-white font-semibold px-2.5 py-1 rounded"
+                >
+                  + Adicionar Unidade
+                </button>
+              </div>
+              {(editandoContrato.unidades || []).map((u: any, idx: number) => (
+                <div key={u.id || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <input
+                    required
+                    placeholder="Nome da Unidade *"
+                    value={u.nome_unidade || ""}
+                    onChange={(e) => {
+                      const copia = [...editandoContrato.unidades];
+                      copia[idx] = { ...copia[idx], nome_unidade: e.target.value };
+                      setEditandoContrato({ ...editandoContrato, unidades: copia });
+                    }}
+                    className="sm:col-span-5 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    placeholder="CNPJ / CNES"
+                    value={u.cnpj_cnes || ""}
+                    onChange={(e) => {
+                      const copia = [...editandoContrato.unidades];
+                      copia[idx] = { ...copia[idx], cnpj_cnes: e.target.value };
+                      setEditandoContrato({ ...editandoContrato, unidades: copia });
+                    }}
+                    className="sm:col-span-3 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    placeholder="Endereço / Bairro"
+                    value={u.endereco || ""}
+                    onChange={(e) => {
+                      const copia = [...editandoContrato.unidades];
+                      copia[idx] = { ...copia[idx], endereco: e.target.value };
+                      setEditandoContrato({ ...editandoContrato, unidades: copia });
+                    }}
+                    className="sm:col-span-3 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                  <div className="sm:col-span-1 text-right">
+                    {(editandoContrato.unidades || []).length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditandoContrato({
+                            ...editandoContrato,
+                            unidades: editandoContrato.unidades.filter((_: any, i: number) => i !== idx),
+                          })
+                        }
+                        className="text-xs text-red-600 hover:underline font-medium"
+                      >
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
             <button type="submit" className="bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-lg">Salvar Alterações do Contrato</button>
           </form>
         )}
@@ -526,6 +723,21 @@ export default function SisContPage() {
         {/* CAIXA DE EDIÇÃO DE COMPETÊNCIA */}
         {editandoComp && (
           <form onSubmit={salvarEdicaoCompetencia} className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 flex flex-wrap items-end gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Unidade / Escopo</label>
+              <select
+                value={editandoComp.unidade_id || "CONSOLIDADO"}
+                onChange={(e) => setEditandoComp({ ...editandoComp, unidade_id: e.target.value })}
+                className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm"
+              >
+                <option value="CONSOLIDADO">Contrato Consolidado (Todas as Unidades)</option>
+                {(dados?.unidadesContrato || []).map((u: any) => (
+                  <option key={u.id} value={u.id}>
+                    {u.nome_unidade}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium mb-1">Mês</label>
               <select value={editandoComp.mes} onChange={(e) => setEditandoComp({ ...editandoComp, mes: Number(e.target.value) })} className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm">
@@ -548,9 +760,21 @@ export default function SisContPage() {
           </form>
         )}
 
-        {/* PAINEL DE CONCILIAÇÃO E ALERTAS DA COMPETÊNCIA */}
+        {/* PAINEL DA COMPETÊNCIA ATIVA */}
         {dados && (
           <>
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 text-xs text-slate-700 flex flex-wrap gap-x-6 gap-y-1">
+              <span><strong>Contrato:</strong> {dados.contrato?.numero_contrato} ({dados.contrato?.os_razao_social})</span>
+              <span>
+                <strong>Escopo da Competência:</strong>{" "}
+                {dados.competencia?.unidade_especifica_nome || "Contrato Consolidado (Todas as Unidades)"}
+              </span>
+              <span>
+                <strong>Unidades do Contrato ({(dados.unidadesContrato || []).length}):</strong>{" "}
+                {(dados.unidadesContrato || []).map((u: any) => u.nome_unidade).join(" • ") || dados.contrato?.unidade_nome}
+              </span>
+            </div>
+
             <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
               <div className="bg-white border border-slate-200 rounded-xl p-3.5">
                 <p className="text-xs text-slate-500">Repasses do Mês</p>
