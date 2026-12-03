@@ -16,6 +16,7 @@ function fmtData(d: any) {
 export default function SisContPage() {
   const [responsavel, setResponsavel] = useState("");
   const [contratos, setContratos] = useState<any[]>([]);
+  const [filtroContratoId, setFiltroContratoId] = useState<string>("TODOS");
   const [competenciaId, setCompetenciaId] = useState<string>("");
   const [dados, setDados] = useState<any>(null);
   const [aba, setAba] = useState<"lancamentos" | "contas_repasses" | "rubricas" | "conciliacao" | "auditoria">("lancamentos");
@@ -35,12 +36,19 @@ export default function SisContPage() {
     gestor_responsavel: "",
     teto_rateio_pct: "3.00",
   });
+
+  // Edição de contrato e competência
+  const [editandoContrato, setEditandoContrato] = useState<any>(null);
+  const [editandoComp, setEditandoComp] = useState<any>(null);
+
   const [contratoSelecionadoNovaComp, setContratoSelecionadoNovaComp] = useState("");
   const [anoComp, setAnoComp] = useState("2026");
   const [mesComp, setMesComp] = useState("4");
 
   // Formulários de alimentação própria
   const [repasseForm, setRepasseForm] = useState({ data_credito: "", descricao: "Repasse Contrato de Gestão", valor: "" });
+  const [editRepasseId, setEditRepasseId] = useState<string | null>(null);
+
   const [contaForm, setContaForm] = useState({
     finalidade: "CUSTEIO",
     tipo_conta: "Conta Corrente",
@@ -51,12 +59,16 @@ export default function SisContPage() {
     receitas_financeiras: "",
     saldo_final: "",
   });
+  const [editContaId, setEditContaId] = useState<string | null>(null);
+
   const [rubricaForm, setRubricaForm] = useState({
     grupo: "A_PESSOAL",
     nome_rubrica: "",
     custo_mensal_previsto: "",
     valor_executado: "",
   });
+  const [editRubricaId, setEditRubricaId] = useState<string | null>(null);
+
   const [lancForm, setLancForm] = useState({
     data_pagamento: "",
     tipo_documento: "NF",
@@ -67,6 +79,8 @@ export default function SisContPage() {
     meio_conciliacao: "Extrato Bancário",
     observacao_conciliacao: "",
   });
+  const [editLancId, setEditLancId] = useState<string | null>(null);
+
   const [divForm, setDivForm] = useState({
     eixo: "PROVISAO",
     valor_planilha_d: "",
@@ -83,14 +97,14 @@ export default function SisContPage() {
 
   function exigirResponsavel() {
     if (!responsavel.trim()) {
-      setErro("Informe seu nome/responsável no topo da tela antes de salvar ou alterar dados.");
+      setErro("Informe seu nome/responsável no topo da tela antes de salvar, editar ou excluir dados.");
       return false;
     }
     setErro("");
     return true;
   }
 
-  async function carregarContratos() {
+  async function carregarContratos(manterCompId?: string) {
     const res = await fetch("/api/contratos");
     const lista = await res.json();
     if (Array.isArray(lista)) {
@@ -98,7 +112,8 @@ export default function SisContPage() {
       if (lista.length > 0 && !contratoSelecionadoNovaComp) {
         setContratoSelecionadoNovaComp(lista[0].id);
       }
-      if (!competenciaId) {
+      const alvoId = manterCompId || competenciaId;
+      if (!alvoId) {
         const primeiraComp = lista.flatMap((c: any) => c.competencias || [])[0];
         if (primeiraComp) setCompetenciaId(primeiraComp.id);
       }
@@ -106,7 +121,10 @@ export default function SisContPage() {
   }
 
   async function carregarCompetencia(id: string) {
-    if (!id) return;
+    if (!id) {
+      setDados(null);
+      return;
+    }
     const res = await fetch(`/api/competencia/${id}`);
     const json = await res.json();
     if (res.ok) {
@@ -130,6 +148,33 @@ export default function SisContPage() {
   useEffect(() => {
     if (competenciaId) carregarCompetencia(competenciaId);
   }, [competenciaId]);
+
+  // Competências filtradas pelo contrato de gestão selecionado
+  const competenciasFiltradas = contratos
+    .filter((c: any) => filtroContratoId === "TODOS" || c.id === filtroContratoId)
+    .flatMap((c: any) =>
+      (c.competencias || []).map((comp: any) => ({
+        ...comp,
+        contrato_numero: c.numero_contrato,
+        os_razao_social: c.os_razao_social,
+      }))
+    );
+
+  function aoTrocarFiltroContrato(novoFiltro: string) {
+    setFiltroContratoId(novoFiltro);
+    if (novoFiltro !== "TODOS") {
+      setContratoSelecionadoNovaComp(novoFiltro);
+    }
+    const compsDoFiltro = contratos
+      .filter((c: any) => novoFiltro === "TODOS" || c.id === novoFiltro)
+      .flatMap((c: any) => c.competencias || []);
+
+    if (!compsDoFiltro.some((comp: any) => comp.id === competenciaId)) {
+      const primeira = compsDoFiltro[0];
+      setCompetenciaId(primeira ? primeira.id : "");
+      if (!primeira) setDados(null);
+    }
+  }
 
   async function criarContrato(e: React.FormEvent) {
     e.preventDefault();
@@ -155,8 +200,44 @@ export default function SisContPage() {
       gestor_responsavel: "",
       teto_rateio_pct: "3.00",
     });
-    await carregarContratos();
-    if (data?.id) setContratoSelecionadoNovaComp(data.id);
+    await carregarContratos(competenciaId);
+    if (data?.id) {
+      setContratoSelecionadoNovaComp(data.id);
+      setFiltroContratoId(data.id);
+    }
+  }
+
+  async function salvarEdicaoContrato(e: React.FormEvent) {
+    e.preventDefault();
+    if (!exigirResponsavel() || !editandoContrato) return;
+    setMsg("");
+    const res = await fetch(`/api/contratos/${editandoContrato.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ alvo: "contrato", responsavel: responsavel.trim(), ...editandoContrato }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErro(data.error || "Erro ao editar contrato");
+    setMsg("Contrato atualizado com sucesso.");
+    setEditandoContrato(null);
+    await carregarContratos(competenciaId);
+    if (competenciaId) await carregarCompetencia(competenciaId);
+  }
+
+  async function excluirContrato(id: string, numero: string) {
+    if (!exigirResponsavel()) return;
+    if (!confirm(`Deseja realmente excluir o Contrato ${numero} e todas as competências/dados vinculados?`)) return;
+    setMsg("");
+    const res = await fetch(`/api/contratos/${id}?alvo=contrato`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) return setErro(data.error || "Erro ao excluir contrato");
+    setMsg("Contrato excluído.");
+    if (filtroContratoId === id) setFiltroContratoId("TODOS");
+    if (dados?.contrato?.id === id) {
+      setCompetenciaId("");
+      setDados(null);
+    }
+    await carregarContratos("");
   }
 
   async function criarCompetencia(e: React.FormEvent) {
@@ -177,8 +258,40 @@ export default function SisContPage() {
     const data = await res.json();
     if (!res.ok) return setErro(data.error || "Erro ao criar competência");
     setMsg("Competência criada com sucesso.");
-    await carregarContratos();
+    await carregarContratos(data?.id);
     if (data?.id) setCompetenciaId(data.id);
+  }
+
+  async function salvarEdicaoCompetencia(e: React.FormEvent) {
+    e.preventDefault();
+    if (!exigirResponsavel() || !editandoComp) return;
+    setMsg("");
+    const res = await fetch(`/api/contratos/${editandoComp.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ alvo: "competencia", responsavel: responsavel.trim(), ...editandoComp }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErro(data.error || "Erro ao editar competência");
+    setMsg("Competência atualizada.");
+    setEditandoComp(null);
+    await carregarContratos(competenciaId);
+    await carregarCompetencia(competenciaId);
+  }
+
+  async function excluirCompetencia(id: string) {
+    if (!exigirResponsavel()) return;
+    if (!confirm("Deseja realmente excluir esta competência e todos os lançamentos dela?")) return;
+    setMsg("");
+    const res = await fetch(`/api/contratos/${id}?alvo=competencia`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) return setErro(data.error || "Erro ao excluir competência");
+    setMsg("Competência excluída.");
+    if (competenciaId === id) {
+      setCompetenciaId("");
+      setDados(null);
+    }
+    await carregarContratos("");
   }
 
   async function acaoCompetencia(payload: any, sucessoMsg = "Registro salvo.") {
@@ -199,8 +312,8 @@ export default function SisContPage() {
     (l: any) => l.tipo_alerta && l.tipo_alerta !== "OK"
   );
 
-  // Alerta de possível duplicidade preventiva antes de salvar
   const possivelDuplicidadeAntesSalvar =
+    !editLancId &&
     lancForm.favorecido_informado &&
     lancForm.valor_despesa &&
     (dados?.lancamentos || []).some(
@@ -248,34 +361,80 @@ export default function SisContPage() {
         </header>
 
         {erro && (
-          <div className="bg-red-50 border border-red-300 text-red-800 px-4 py-3 rounded-lg text-sm">
-            {erro}
+          <div className="bg-red-50 border border-red-300 text-red-800 px-4 py-3 rounded-lg text-sm flex justify-between items-center">
+            <span>{erro}</span>
+            <button onClick={() => setErro("")} className="text-xs underline ml-4">Fechar</button>
           </div>
         )}
         {msg && (
-          <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 px-4 py-3 rounded-lg text-sm">
-            {msg}
+          <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 px-4 py-3 rounded-lg text-sm flex justify-between items-center">
+            <span>{msg}</span>
+            <button onClick={() => setMsg("")} className="text-xs underline ml-4">Fechar</button>
           </div>
         )}
 
-        {/* SELETOR DE COMPETÊNCIA OU CADASTRO DE CONTRATO */}
+        {/* FILTRO POR CONTRATO, SELETOR DE COMPETÊNCIA E CADASTRO DE CONTRATO */}
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
-            <h2 className="font-semibold text-sm text-slate-800">Competência em Análise</h2>
-            <select
-              value={competenciaId}
-              onChange={(e) => setCompetenciaId(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            >
-              <option value="">Selecione uma competência...</option>
-              {contratos.map((c: any) =>
-                (c.competencias || []).map((comp: any) => (
-                  <option key={comp.id} value={comp.id}>
-                    Contrato {c.numero_contrato} ({c.os_razao_social}) — {String(comp.mes).padStart(2, "0")}/{comp.ano} ({comp.status})
+            <h2 className="font-semibold text-sm text-slate-800">Filtrar e Selecionar Competência</h2>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                1. Filtrar por Contrato de Gestão
+              </label>
+              <select
+                value={filtroContratoId}
+                onChange={(e) => aoTrocarFiltroContrato(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50"
+              >
+                <option value="TODOS">Todos os Contratos ({contratos.length})</option>
+                {contratos.map((c: any) => (
+                  <option key={c.id} value={c.id}>
+                    Contrato {c.numero_contrato} — {c.os_razao_social}
                   </option>
-                ))
-              )}
-            </select>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                2. Competência em Análise ({competenciasFiltradas.length} disponível(is))
+              </label>
+              <div className="flex gap-1.5">
+                <select
+                  value={competenciaId}
+                  onChange={(e) => setCompetenciaId(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                >
+                  <option value="">Selecione uma competência...</option>
+                  {competenciasFiltradas.map((comp: any) => (
+                    <option key={comp.id} value={comp.id}>
+                      {String(comp.mes).padStart(2, "0")}/{comp.ano} — Contrato {comp.contrato_numero} ({comp.status})
+                    </option>
+                  ))}
+                </select>
+                {dados?.competencia && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEditandoComp({ ...dados.competencia })}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-xs font-medium"
+                      title="Editar competência"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => excluirCompetencia(dados.competencia.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
+                      title="Excluir competência"
+                    >
+                      Excluir
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
 
             <form onSubmit={criarCompetencia} className="pt-2 border-t border-slate-100 space-y-2">
               <p className="text-xs font-semibold text-slate-600">Nova Competência Mensal</p>
@@ -309,22 +468,85 @@ export default function SisContPage() {
             </form>
           </div>
 
-          <form onSubmit={criarContrato} className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
-            <h2 className="font-semibold text-sm text-slate-800">Cadastrar Novo Contrato de Gestão</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <input placeholder="Nº do Contrato *" required value={novoContrato.numero_contrato} onChange={(e) => setNovoContrato({ ...novoContrato, numero_contrato: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-              <input placeholder="Portaria da Comissão" value={novoContrato.portaria_comissao} onChange={(e) => setNovoContrato({ ...novoContrato, portaria_comissao: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-              <input placeholder="Teto Rateio (%)" value={novoContrato.teto_rateio_pct} onChange={(e) => setNovoContrato({ ...novoContrato, teto_rateio_pct: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-              <input placeholder="Razão Social da OS *" required value={novoContrato.os_razao_social} onChange={(e) => setNovoContrato({ ...novoContrato, os_razao_social: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
-              <input placeholder="CNPJ da OS *" required value={novoContrato.os_cnpj} onChange={(e) => setNovoContrato({ ...novoContrato, os_cnpj: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-              <input placeholder="Unidade / Secretaria *" required value={novoContrato.unidade_nome} onChange={(e) => setNovoContrato({ ...novoContrato, unidade_nome: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
-              <input placeholder="Gestor Responsável" value={novoContrato.gestor_responsavel} onChange={(e) => setNovoContrato({ ...novoContrato, gestor_responsavel: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-            </div>
-            <button type="submit" className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg">
-              Salvar Contrato
-            </button>
-          </form>
+          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-4">
+            <form onSubmit={criarContrato} className="space-y-3">
+              <h2 className="font-semibold text-sm text-slate-800">Cadastrar Novo Contrato de Gestão</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input placeholder="Nº do Contrato *" required value={novoContrato.numero_contrato} onChange={(e) => setNovoContrato({ ...novoContrato, numero_contrato: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+                <input placeholder="Portaria da Comissão" value={novoContrato.portaria_comissao} onChange={(e) => setNovoContrato({ ...novoContrato, portaria_comissao: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+                <input placeholder="Teto Rateio (%)" value={novoContrato.teto_rateio_pct} onChange={(e) => setNovoContrato({ ...novoContrato, teto_rateio_pct: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+                <input placeholder="Razão Social da OS *" required value={novoContrato.os_razao_social} onChange={(e) => setNovoContrato({ ...novoContrato, os_razao_social: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
+                <input placeholder="CNPJ da OS *" required value={novoContrato.os_cnpj} onChange={(e) => setNovoContrato({ ...novoContrato, os_cnpj: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+                <input placeholder="Unidade / Secretaria *" required value={novoContrato.unidade_nome} onChange={(e) => setNovoContrato({ ...novoContrato, unidade_nome: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
+                <input placeholder="Gestor Responsável" value={novoContrato.gestor_responsavel} onChange={(e) => setNovoContrato({ ...novoContrato, gestor_responsavel: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+              </div>
+              <button type="submit" className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg">
+                Salvar Contrato
+              </button>
+            </form>
+
+            {contratos.length > 0 && (
+              <div className="pt-3 border-t border-slate-100">
+                <p className="text-xs font-semibold text-slate-600 mb-2">Contratos Cadastrados (Editar / Excluir)</p>
+                <div className="flex flex-wrap gap-2">
+                  {contratos.map((c: any) => (
+                    <div key={c.id} className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs">
+                      <span className="font-medium">{c.numero_contrato}</span>
+                      <span className="text-slate-500 max-w-[180px] truncate">— {c.os_razao_social}</span>
+                      <button type="button" onClick={() => setEditandoContrato({ ...c })} className="text-blue-700 hover:underline font-medium ml-1">Editar</button>
+                      <button type="button" onClick={() => excluirContrato(c.id, c.numero_contrato)} className="text-red-700 hover:underline font-medium">Excluir</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </section>
+
+        {/* MODAL / CAIXA DE EDIÇÃO DE CONTRATO */}
+        {editandoContrato && (
+          <form onSubmit={salvarEdicaoContrato} className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="font-bold text-sm text-blue-950">Editando Contrato {editandoContrato.numero_contrato}</h3>
+              <button type="button" onClick={() => setEditandoContrato(null)} className="text-xs text-slate-600 underline">Cancelar</button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input required value={editandoContrato.numero_contrato || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, numero_contrato: e.target.value })} placeholder="Nº do Contrato *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
+              <input value={editandoContrato.portaria_comissao || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, portaria_comissao: e.target.value })} placeholder="Portaria" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
+              <input value={editandoContrato.teto_rateio_pct ?? 3} onChange={(e) => setEditandoContrato({ ...editandoContrato, teto_rateio_pct: e.target.value })} placeholder="Teto Rateio (%)" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
+              <input required value={editandoContrato.os_razao_social || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, os_razao_social: e.target.value })} placeholder="Razão Social da OS *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
+              <input required value={editandoContrato.os_cnpj || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, os_cnpj: e.target.value })} placeholder="CNPJ da OS *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
+              <input required value={editandoContrato.unidade_nome || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, unidade_nome: e.target.value })} placeholder="Unidade / Secretaria *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
+              <input value={editandoContrato.gestor_responsavel || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, gestor_responsavel: e.target.value })} placeholder="Gestor Responsável" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
+            </div>
+            <button type="submit" className="bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-lg">Salvar Alterações do Contrato</button>
+          </form>
+        )}
+
+        {/* CAIXA DE EDIÇÃO DE COMPETÊNCIA */}
+        {editandoComp && (
+          <form onSubmit={salvarEdicaoCompetencia} className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 flex flex-wrap items-end gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Mês</label>
+              <select value={editandoComp.mes} onChange={(e) => setEditandoComp({ ...editandoComp, mes: Number(e.target.value) })} className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm">
+                {[1,2,3,4,5,6,7,8,9,10,11,12].map((m) => <option key={m} value={m}>Mês {String(m).padStart(2, "0")}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Ano</label>
+              <input type="number" value={editandoComp.ano} onChange={(e) => setEditandoComp({ ...editandoComp, ano: Number(e.target.value) })} className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm w-24" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Status</label>
+              <select value={editandoComp.status || "em_revisao"} onChange={(e) => setEditandoComp({ ...editandoComp, status: e.target.value })} className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm">
+                <option value="em_revisao">em_revisao</option>
+                <option value="fechado">fechado</option>
+              </select>
+            </div>
+            <button type="submit" className="bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-lg">Salvar Competência</button>
+            <button type="button" onClick={() => setEditandoComp(null)} className="text-xs text-slate-600 underline py-2">Cancelar</button>
+          </form>
+        )}
 
         {/* PAINEL DE CONCILIAÇÃO E ALERTAS DA COMPETÊNCIA */}
         {dados && (
@@ -380,7 +602,23 @@ export default function SisContPage() {
             {/* ABA 1: LANÇAMENTOS DE DESPESAS + ALERTAS */}
             {aba === "lancamentos" && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-5">
-                <h3 className="font-bold text-base">Novo Lançamento de Despesa (Alimentação Própria)</h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-base">
+                    {editLancId ? "Editando Lançamento de Despesa" : "Novo Lançamento de Despesa (Alimentação Própria)"}
+                  </h3>
+                  {editLancId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditLancId(null);
+                        setLancForm({ data_pagamento: "", tipo_documento: "NF", numero_documento: "", favorecido_informado: "", fluxo_caixa_categoria: "", valor_despesa: "", meio_conciliacao: "Extrato Bancário", observacao_conciliacao: "" });
+                      }}
+                      className="text-xs text-slate-600 underline"
+                    >
+                      Cancelar edição
+                    </button>
+                  )}
+                </div>
 
                 {possivelDuplicidadeAntesSalvar && (
                   <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-lg text-xs font-medium">
@@ -391,7 +629,12 @@ export default function SisContPage() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    acaoCompetencia({ acao: "add_lancamento", ...lancForm }, "Lançamento registrado.").then(() =>
+                    const acao = editLancId ? "edit_lancamento" : "add_lancamento";
+                    acaoCompetencia(
+                      { acao, item_id: editLancId, ...lancForm },
+                      editLancId ? "Lançamento atualizado." : "Lançamento registrado."
+                    ).then(() => {
+                      setEditLancId(null);
                       setLancForm({
                         data_pagamento: "",
                         tipo_documento: "NF",
@@ -401,8 +644,8 @@ export default function SisContPage() {
                         valor_despesa: "",
                         meio_conciliacao: "Extrato Bancário",
                         observacao_conciliacao: "",
-                      })
-                    );
+                      });
+                    });
                   }}
                   className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
                 >
@@ -444,7 +687,7 @@ export default function SisContPage() {
                   </div>
                   <div className="flex items-end">
                     <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 px-4 rounded-lg">
-                      Adicionar Lançamento
+                      {editLancId ? "Salvar Alteração" : "Adicionar Lançamento"}
                     </button>
                   </div>
                 </form>
@@ -481,12 +724,33 @@ export default function SisContPage() {
                           <td className="p-2 border">{l.responsavel_registro || "-"}</td>
                           <td className="p-2 border space-x-1 whitespace-nowrap">
                             <button
+                              type="button"
+                              onClick={() => {
+                                setEditLancId(l.id);
+                                setLancForm({
+                                  data_pagamento: String(l.data_pagamento || "").slice(0, 10),
+                                  tipo_documento: l.tipo_documento || "NF",
+                                  numero_documento: l.numero_documento || "",
+                                  favorecido_informado: l.favorecido_informado || "",
+                                  fluxo_caixa_categoria: l.fluxo_caixa_categoria || "",
+                                  valor_despesa: String(l.valor_despesa ?? ""),
+                                  meio_conciliacao: l.meio_conciliacao || "",
+                                  observacao_conciliacao: l.observacao_conciliacao || "",
+                                });
+                              }}
+                              className="px-2 py-1 rounded bg-slate-700 text-white"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => acaoCompetencia({ acao: "status_lancamento", lancamento_id: l.id, status_revisao: l.status_revisao === "glosado" ? "conferido" : "glosado", motivo_glosa: "Marcado na conferência" }, "Status atualizado.")}
                               className="px-2 py-1 rounded bg-amber-600 text-white"
                             >
                               {l.status_revisao === "glosado" ? "Desglosar" : "Glosar"}
                             </button>
                             <button
+                              type="button"
                               onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "lancamentos_despesas", item_id: l.id }, "Lançamento removido.")}
                               className="px-2 py-1 rounded bg-red-600 text-white"
                             >
@@ -505,13 +769,22 @@ export default function SisContPage() {
             {aba === "contas_repasses" && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-                  <h3 className="font-bold text-base">Repasses / Entradas</h3>
+                  <div className="flex justify-between items-center">
+                    <h3 className="font-bold text-base">{editRepasseId ? "Editando Repasse" : "Repasses / Entradas"}</h3>
+                    {editRepasseId && (
+                      <button type="button" onClick={() => { setEditRepasseId(null); setRepasseForm({ data_credito: "", descricao: "Repasse Contrato de Gestão", valor: "" }); }} className="text-xs underline text-slate-600">Cancelar</button>
+                    )}
+                  </div>
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      acaoCompetencia({ acao: "add_repasse", ...repasseForm }, "Repasse salvo.").then(() =>
-                        setRepasseForm({ data_credito: "", descricao: "Repasse Contrato de Gestão", valor: "" })
-                      );
+                      acaoCompetencia(
+                        { acao: editRepasseId ? "edit_repasse" : "add_repasse", item_id: editRepasseId, ...repasseForm },
+                        editRepasseId ? "Repasse atualizado." : "Repasse salvo."
+                      ).then(() => {
+                        setEditRepasseId(null);
+                        setRepasseForm({ data_credito: "", descricao: "Repasse Contrato de Gestão", valor: "" });
+                      });
                     }}
                     className="grid grid-cols-1 sm:grid-cols-3 gap-2"
                   >
@@ -519,7 +792,7 @@ export default function SisContPage() {
                     <input placeholder="Descrição" value={repasseForm.descricao} onChange={(e) => setRepasseForm({ ...repasseForm, descricao: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
                     <div className="flex gap-1.5">
                       <input type="number" step="0.01" required placeholder="Valor" value={repasseForm.valor} onChange={(e) => setRepasseForm({ ...repasseForm, valor: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm w-full" />
-                      <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 rounded-lg">+ Add</button>
+                      <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 rounded-lg">{editRepasseId ? "Salvar" : "+ Add"}</button>
                     </div>
                   </form>
                   <table className="w-full text-xs border-collapse">
@@ -528,7 +801,7 @@ export default function SisContPage() {
                         <th className="p-2 border">Data</th>
                         <th className="p-2 border">Descrição</th>
                         <th className="p-2 border">Valor</th>
-                        <th className="p-2 border">Ação</th>
+                        <th className="p-2 border">Ações</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -537,8 +810,18 @@ export default function SisContPage() {
                           <td className="p-2 border">{fmtData(r.data_credito)}</td>
                           <td className="p-2 border">{r.descricao}</td>
                           <td className="p-2 border font-medium">{fmtMoeda(r.valor)}</td>
-                          <td className="p-2 border">
-                            <button onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "repasses_entradas", item_id: r.id }, "Repasse excluído.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
+                          <td className="p-2 border space-x-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditRepasseId(r.id);
+                                setRepasseForm({ data_credito: String(r.data_credito || "").slice(0, 10), descricao: r.descricao || "", valor: String(r.valor ?? "") });
+                              }}
+                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                            >
+                              Editar
+                            </button>
+                            <button type="button" onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "repasses_entradas", item_id: r.id }, "Repasse excluído.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
                           </td>
                         </tr>
                       ))}
@@ -547,13 +830,22 @@ export default function SisContPage() {
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-                  <h3 className="font-bold text-base">Resumo Bancário por Conta</h3>
+                  <div className="flex justify-between items-center">
+                    <h3 className="font-bold text-base">{editContaId ? "Editando Conta Bancária" : "Resumo Bancário por Conta"}</h3>
+                    {editContaId && (
+                      <button type="button" onClick={() => { setEditContaId(null); setContaForm({ finalidade: "CUSTEIO", tipo_conta: "Conta Corrente", numero_conta: "", saldo_inicial: "", entradas: "", saidas: "", receitas_financeiras: "", saldo_final: "" }); }} className="text-xs underline text-slate-600">Cancelar</button>
+                    )}
+                  </div>
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      acaoCompetencia({ acao: "add_conta", ...contaForm }, "Conta adicionada.").then(() =>
-                        setContaForm({ finalidade: "CUSTEIO", tipo_conta: "Conta Corrente", numero_conta: "", saldo_inicial: "", entradas: "", saidas: "", receitas_financeiras: "", saldo_final: "" })
-                      );
+                      acaoCompetencia(
+                        { acao: editContaId ? "edit_conta" : "add_conta", item_id: editContaId, ...contaForm },
+                        editContaId ? "Conta atualizada." : "Conta adicionada."
+                      ).then(() => {
+                        setEditContaId(null);
+                        setContaForm({ finalidade: "CUSTEIO", tipo_conta: "Conta Corrente", numero_conta: "", saldo_inicial: "", entradas: "", saidas: "", receitas_financeiras: "", saldo_final: "" });
+                      });
                     }}
                     className="grid grid-cols-2 sm:grid-cols-4 gap-2"
                   >
@@ -566,7 +858,7 @@ export default function SisContPage() {
                     <input type="number" step="0.01" placeholder="Entradas" value={contaForm.entradas} onChange={(e) => setContaForm({ ...contaForm, entradas: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
                     <input type="number" step="0.01" placeholder="Saídas" value={contaForm.saidas} onChange={(e) => setContaForm({ ...contaForm, saidas: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
                     <input type="number" step="0.01" placeholder="Saldo Final" value={contaForm.saldo_final} onChange={(e) => setContaForm({ ...contaForm, saldo_final: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    <button type="submit" className="bg-blue-600 text-white text-xs font-semibold rounded-lg">+ Salvar Conta</button>
+                    <button type="submit" className="bg-blue-600 text-white text-xs font-semibold rounded-lg">{editContaId ? "Salvar" : "+ Salvar Conta"}</button>
                   </form>
                   <table className="w-full text-xs border-collapse">
                     <thead>
@@ -575,7 +867,7 @@ export default function SisContPage() {
                         <th className="p-2 border">Conta</th>
                         <th className="p-2 border">Saldo Final</th>
                         <th className="p-2 border">Dif. Bancária</th>
-                        <th className="p-2 border">Ação</th>
+                        <th className="p-2 border">Ações</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -585,8 +877,27 @@ export default function SisContPage() {
                           <td className="p-2 border">{c.tipo_conta} {c.numero_conta}</td>
                           <td className="p-2 border font-medium">{fmtMoeda(c.saldo_final)}</td>
                           <td className="p-2 border">{fmtMoeda(c.diferenca_bancaria)}</td>
-                          <td className="p-2 border">
-                            <button onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "resumo_bancario_contas", item_id: c.id }, "Conta excluída.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
+                          <td className="p-2 border space-x-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditContaId(c.id);
+                                setContaForm({
+                                  finalidade: c.finalidade || "CUSTEIO",
+                                  tipo_conta: c.tipo_conta || "Conta Corrente",
+                                  numero_conta: c.numero_conta || "",
+                                  saldo_inicial: String(c.saldo_inicial ?? ""),
+                                  entradas: String(c.entradas ?? ""),
+                                  saidas: String(c.saidas ?? ""),
+                                  receitas_financeiras: String(c.receitas_financeiras ?? ""),
+                                  saldo_final: String(c.saldo_final ?? ""),
+                                });
+                              }}
+                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                            >
+                              Editar
+                            </button>
+                            <button type="button" onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "resumo_bancario_contas", item_id: c.id }, "Conta excluída.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
                           </td>
                         </tr>
                       ))}
@@ -599,13 +910,22 @@ export default function SisContPage() {
             {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO */}
             {aba === "rubricas" && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-                <h3 className="font-bold text-base">Execução por Rubrica (Previsto x Executado)</h3>
+                <div className="flex justify-between items-center">
+                  <h3 className="font-bold text-base">{editRubricaId ? "Editando Rubrica" : "Execução por Rubrica (Previsto x Executado)"}</h3>
+                  {editRubricaId && (
+                    <button type="button" onClick={() => { setEditRubricaId(null); setRubricaForm({ grupo: "A_PESSOAL", nome_rubrica: "", custo_mensal_previsto: "", valor_executado: "" }); }} className="text-xs underline text-slate-600">Cancelar</button>
+                  )}
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    acaoCompetencia({ acao: "add_rubrica", ...rubricaForm }, "Rubrica adicionada.").then(() =>
-                      setRubricaForm({ grupo: "A_PESSOAL", nome_rubrica: "", custo_mensal_previsto: "", valor_executado: "" })
-                    );
+                    acaoCompetencia(
+                      { acao: editRubricaId ? "edit_rubrica" : "add_rubrica", item_id: editRubricaId, ...rubricaForm },
+                      editRubricaId ? "Rubrica atualizada." : "Rubrica adicionada."
+                    ).then(() => {
+                      setEditRubricaId(null);
+                      setRubricaForm({ grupo: "A_PESSOAL", nome_rubrica: "", custo_mensal_previsto: "", valor_executado: "" });
+                    });
                   }}
                   className="grid grid-cols-1 sm:grid-cols-5 gap-2"
                 >
@@ -618,7 +938,7 @@ export default function SisContPage() {
                   <input type="number" step="0.01" placeholder="Previsto (R$)" value={rubricaForm.custo_mensal_previsto} onChange={(e) => setRubricaForm({ ...rubricaForm, custo_mensal_previsto: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
                   <div className="flex gap-1.5">
                     <input type="number" step="0.01" placeholder="Executado (R$)" value={rubricaForm.valor_executado} onChange={(e) => setRubricaForm({ ...rubricaForm, valor_executado: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm w-full" />
-                    <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 rounded-lg">+ Add</button>
+                    <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 rounded-lg">{editRubricaId ? "Salvar" : "+ Add"}</button>
                   </div>
                 </form>
 
@@ -632,7 +952,7 @@ export default function SisContPage() {
                         <th className="p-2 border">Executado</th>
                         <th className="p-2 border">Variação R$</th>
                         <th className="p-2 border">Var. %</th>
-                        <th className="p-2 border">Ação</th>
+                        <th className="p-2 border">Ações</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -644,8 +964,23 @@ export default function SisContPage() {
                           <td className="p-2 border font-medium">{fmtMoeda(rb.valor_executado)}</td>
                           <td className="p-2 border">{fmtMoeda(rb.variacao_valor)}</td>
                           <td className="p-2 border">{rb.variacao_pct}%</td>
-                          <td className="p-2 border">
-                            <button onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "execucao_rubricas", item_id: rb.id }, "Rubrica removida.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
+                          <td className="p-2 border space-x-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditRubricaId(rb.id);
+                                setRubricaForm({
+                                  grupo: rb.grupo || "A_PESSOAL",
+                                  nome_rubrica: rb.nome_rubrica || "",
+                                  custo_mensal_previsto: String(rb.custo_mensal_previsto ?? ""),
+                                  valor_executado: String(rb.valor_executado ?? ""),
+                                });
+                              }}
+                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                            >
+                              Editar
+                            </button>
+                            <button type="button" onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "execucao_rubricas", item_id: rb.id }, "Rubrica removida.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
                           </td>
                         </tr>
                       ))}
@@ -690,6 +1025,7 @@ export default function SisContPage() {
                         <th className="p-2 border">Fluxo</th>
                         <th className="p-2 border">Diferença</th>
                         <th className="p-2 border">Justificativa</th>
+                        <th className="p-2 border">Ações</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -700,6 +1036,22 @@ export default function SisContPage() {
                           <td className="p-2 border">{fmtMoeda(dv.valor_planilha_k)}</td>
                           <td className="p-2 border">{fmtMoeda(dv.diferenca)}</td>
                           <td className="p-2 border">{dv.justificativa || "-"}</td>
+                          <td className="p-2 border space-x-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setDivForm({ eixo: dv.eixo, valor_planilha_d: String(dv.valor_planilha_d ?? ""), valor_planilha_k: String(dv.valor_planilha_k ?? ""), justificativa: dv.justificativa || "" })}
+                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "conciliacao_divergencias", item_id: dv.id }, "Divergência excluída.")}
+                              className="px-2 py-0.5 rounded bg-red-600 text-white"
+                            >
+                              Excluir
+                            </button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
