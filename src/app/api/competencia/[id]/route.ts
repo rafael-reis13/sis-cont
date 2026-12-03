@@ -45,6 +45,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const body = await req.json();
     const resp = body.responsavel || 'Operador não identificado';
 
+    // --- REPASSES ---
     if (body.acao === 'add_repasse') {
       await sql`
         INSERT INTO repasses_entradas (competencia_id, data_credito, descricao, valor, responsavel_registro)
@@ -53,6 +54,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    if (body.acao === 'edit_repasse') {
+      await sql`
+        UPDATE repasses_entradas
+        SET data_credito = ${body.data_credito},
+            descricao = ${body.descricao || 'Repasse Contrato de Gestão'},
+            valor = ${Number(body.valor || 0)},
+            responsavel_registro = ${resp}
+        WHERE id = ${body.item_id} AND competencia_id = ${id}
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    // --- CONTAS BANCÁRIAS ---
     if (body.acao === 'add_conta') {
       await sql`
         INSERT INTO resumo_bancario_contas (
@@ -67,6 +81,24 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    if (body.acao === 'edit_conta') {
+      await sql`
+        UPDATE resumo_bancario_contas
+        SET finalidade = ${body.finalidade},
+            tipo_conta = ${body.tipo_conta},
+            numero_conta = ${body.numero_conta || ''},
+            saldo_inicial = ${Number(body.saldo_inicial || 0)},
+            entradas = ${Number(body.entradas || 0)},
+            saidas = ${Number(body.saidas || 0)},
+            receitas_financeiras = ${Number(body.receitas_financeiras || 0)},
+            saldo_final = ${Number(body.saldo_final || 0)},
+            responsavel_registro = ${resp}
+        WHERE id = ${body.item_id} AND competencia_id = ${id}
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    // --- RUBRICAS ---
     if (body.acao === 'add_rubrica') {
       await sql`
         INSERT INTO execucao_rubricas (
@@ -79,6 +111,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    if (body.acao === 'edit_rubrica') {
+      await sql`
+        UPDATE execucao_rubricas
+        SET grupo = ${body.grupo},
+            nome_rubrica = ${body.nome_rubrica},
+            custo_mensal_previsto = ${Number(body.custo_mensal_previsto || 0)},
+            valor_executado = ${Number(body.valor_executado || 0)},
+            responsavel_registro = ${resp}
+        WHERE id = ${body.item_id} AND competencia_id = ${id}
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
+    // --- LANÇAMENTOS ---
     if (body.acao === 'add_lancamento') {
       await sql`
         INSERT INTO lancamentos_despesas (
@@ -95,6 +141,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    if (body.acao === 'edit_lancamento') {
+      await sql`
+        UPDATE lancamentos_despesas
+        SET data_pagamento = ${body.data_pagamento},
+            tipo_documento = ${body.tipo_documento || ''},
+            numero_documento = ${body.numero_documento || ''},
+            favorecido_informado = ${body.favorecido_informado},
+            fluxo_caixa_categoria = ${body.fluxo_caixa_categoria || ''},
+            valor_despesa = ${Number(body.valor_despesa || 0)},
+            meio_conciliacao = ${body.meio_conciliacao || ''},
+            observacao_conciliacao = ${body.observacao_conciliacao || ''},
+            responsavel_registro = ${resp}
+        WHERE id = ${body.item_id} AND competencia_id = ${id}
+      `;
+      return NextResponse.json({ ok: true });
+    }
+
     if (body.acao === 'status_lancamento') {
       await sql`
         UPDATE lancamentos_despesas
@@ -106,22 +169,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
-    if (body.acao === 'excluir_item') {
-      if (body.tabela === 'lancamentos_despesas') {
-        await sql`UPDATE lancamentos_despesas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
-        await sql`DELETE FROM lancamentos_despesas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
-      } else if (body.tabela === 'execucao_rubricas') {
-        await sql`UPDATE execucao_rubricas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
-        await sql`DELETE FROM execucao_rubricas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
-      } else if (body.tabela === 'resumo_bancario_contas') {
-        await sql`UPDATE resumo_bancario_contas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
-        await sql`DELETE FROM resumo_bancario_contas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
-      } else if (body.tabela === 'repasses_entradas') {
-        await sql`DELETE FROM repasses_entradas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
-      }
-      return NextResponse.json({ ok: true });
-    }
-
+    // --- DIVERGÊNCIAS ---
     if (body.acao === 'salvar_divergencia') {
       await sql`
         INSERT INTO conciliacao_divergencias (
@@ -139,6 +187,26 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    // --- EXCLUSÃO DE QUALQUER ITEM DA COMPETÊNCIA ---
+    if (body.acao === 'excluir_item') {
+      if (body.tabela === 'lancamentos_despesas') {
+        await sql`UPDATE lancamentos_despesas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
+        await sql`DELETE FROM lancamentos_despesas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      } else if (body.tabela === 'execucao_rubricas') {
+        await sql`UPDATE execucao_rubricas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
+        await sql`DELETE FROM execucao_rubricas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      } else if (body.tabela === 'resumo_bancario_contas') {
+        await sql`UPDATE resumo_bancario_contas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
+        await sql`DELETE FROM resumo_bancario_contas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      } else if (body.tabela === 'repasses_entradas') {
+        await sql`DELETE FROM repasses_entradas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      } else if (body.tabela === 'conciliacao_divergencias') {
+        await sql`DELETE FROM conciliacao_divergencias WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    // --- PARECER ---
     if (body.acao === 'salvar_parecer') {
       await sql`
         UPDATE competencias
