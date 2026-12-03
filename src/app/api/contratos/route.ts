@@ -4,10 +4,28 @@ import { sql } from '@/lib/db';
 export async function GET() {
   try {
     const contratos = await sql`
-      SELECT c.*, 
+      SELECT c.*,
         COALESCE(
-          (SELECT json_agg(comp ORDER BY comp.ano DESC, comp.mes DESC)
-           FROM competencias comp WHERE comp.contrato_id = c.id),
+          (SELECT json_agg(u ORDER BY u.criado_em ASC)
+           FROM contrato_unidades u WHERE u.contrato_id = c.id),
+          '[]'::json
+        ) AS unidades,
+        COALESCE(
+          (SELECT json_agg(
+             json_build_object(
+               'id', comp.id,
+               'contrato_id', comp.contrato_id,
+               'unidade_id', comp.unidade_id,
+               'unidade_nome', u.nome_unidade,
+               'ano', comp.ano,
+               'mes', comp.mes,
+               'trimestre', comp.trimestre,
+               'status', comp.status
+             ) ORDER BY comp.ano DESC, comp.mes DESC
+           )
+           FROM competencias comp
+           LEFT JOIN contrato_unidades u ON u.id = comp.unidade_id
+           WHERE comp.contrato_id = c.id),
           '[]'::json
         ) AS competencias
       FROM contratos_gestao c
@@ -24,6 +42,15 @@ export async function POST(req: Request) {
     const body = await req.json();
 
     if (body.tipo === 'contrato') {
+      const unidades: any[] = Array.isArray(body.unidades)
+        ? body.unidades.filter((u: any) => u?.nome_unidade && String(u.nome_unidade).trim() !== '')
+        : [];
+
+      const resumoUnidades =
+        unidades.length > 0
+          ? unidades.map((u: any) => u.nome_unidade.trim()).join(' | ')
+          : body.unidade_nome || 'Unidade não informada';
+
       const [novo] = await sql`
         INSERT INTO contratos_gestao (
           numero_contrato, portaria_comissao, os_razao_social, os_cnpj,
@@ -31,18 +58,27 @@ export async function POST(req: Request) {
           gestor_responsavel, teto_rateio_pct
         ) VALUES (
           ${body.numero_contrato}, ${body.portaria_comissao || ''}, ${body.os_razao_social}, ${body.os_cnpj},
-          ${body.os_endereco || ''}, ${body.os_site || ''}, ${body.unidade_nome}, ${body.unidade_cnpj || ''},
-          ${body.unidade_endereco || ''}, ${body.gestor_responsavel || ''}, ${Number(body.teto_rateio_pct || 3)}
+          ${body.os_endereco || ''}, ${body.os_site || ''}, ${resumoUnidades}, ${unidades[0]?.cnpj_cnes || body.unidade_cnpj || ''},
+          ${unidades[0]?.endereco || body.unidade_endereco || ''}, ${body.gestor_responsavel || ''}, ${Number(body.teto_rateio_pct || 3)}
         )
         RETURNING *
       `;
+
+      for (const u of unidades) {
+        await sql`
+          INSERT INTO contrato_unidades (contrato_id, nome_unidade, cnpj_cnes, endereco)
+          VALUES (${novo.id}, ${u.nome_unidade.trim()}, ${u.cnpj_cnes || ''}, ${u.endereco || ''})
+        `;
+      }
+
       return NextResponse.json(novo);
     }
 
     if (body.tipo === 'competencia') {
+      const unidadeId = body.unidade_id && body.unidade_id !== 'CONSOLIDADO' ? body.unidade_id : null;
       const [novaComp] = await sql`
-        INSERT INTO competencias (contrato_id, ano, mes, status)
-        VALUES (${body.contrato_id}, ${Number(body.ano)}, ${Number(body.mes)}, 'em_revisao')
+        INSERT INTO competencias (contrato_id, unidade_id, ano, mes, status)
+        VALUES (${body.contrato_id}, ${unidadeId}, ${Number(body.ano)}, ${Number(body.mes)}, 'em_revisao')
         RETURNING *
       `;
       return NextResponse.json(novaComp);
