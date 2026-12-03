@@ -5,10 +5,16 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   try {
     const { id } = await params;
 
-    const [competencia] = await sql`SELECT * FROM competencias WHERE id = ${id}`;
+    const [competencia] = await sql`
+      SELECT comp.*, u.nome_unidade AS unidade_especifica_nome, u.cnpj_cnes AS unidade_especifica_cnpj
+      FROM competencias comp
+      LEFT JOIN contrato_unidades u ON u.id = comp.unidade_id
+      WHERE comp.id = ${id}
+    `;
     if (!competencia) return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
 
     const [contrato] = await sql`SELECT * FROM contratos_gestao WHERE id = ${competencia.contrato_id}`;
+    const unidadesContrato = await sql`SELECT * FROM contrato_unidades WHERE contrato_id = ${competencia.contrato_id} ORDER BY criado_em ASC`;
     const [conciliacao] = await sql`SELECT * FROM vw_motor_conciliacao_mensal WHERE competencia_id = ${id}`;
     const repasses = await sql`SELECT * FROM repasses_entradas WHERE competencia_id = ${id} ORDER BY data_credito ASC`;
     const contas = await sql`SELECT * FROM resumo_bancario_contas WHERE competencia_id = ${id} ORDER BY ordem ASC, finalidade ASC`;
@@ -25,6 +31,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 
     return NextResponse.json({
       contrato,
+      unidadesContrato,
       competencia,
       conciliacao,
       repasses,
@@ -38,7 +45,6 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
-
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
