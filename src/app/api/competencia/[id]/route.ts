@@ -137,6 +137,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const body = await req.json();
     const resp = body.responsavel || 'Operador não identificado';
 
+    // --- REPASSES ---
     if (body.acao === 'add_repasse') {
       await sql`
         INSERT INTO repasses_entradas (competencia_id, data_credito, descricao, valor, responsavel_registro)
@@ -157,6 +158,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    // --- CONTAS BANCÁRIAS ---
     if (body.acao === 'add_conta') {
       await sql`
         INSERT INTO resumo_bancario_contas (
@@ -188,6 +190,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    // --- RUBRICAS ---
     if (body.acao === 'add_rubrica') {
       await sql`
         INSERT INTO execucao_rubricas (
@@ -216,7 +219,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
-  // --- LANÇAMENTOS ---
+    // --- LANÇAMENTOS ---
     if (body.acao === 'add_lancamento') {
       const principal = Number(body.valor_principal ?? body.valor_despesa ?? 0);
       const multaJuros = Number(body.valor_multa_juros ?? 0);
@@ -307,6 +310,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    // --- DIVERGÊNCIAS ---
     if (body.acao === 'salvar_divergencia') {
       await sql`
         INSERT INTO conciliacao_divergencias (
@@ -324,6 +328,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    // --- EXCLUSÃO DE QUALQUER ITEM DA COMPETÊNCIA ---
     if (body.acao === 'excluir_item') {
       if (body.tabela === 'lancamentos_despesas') {
         await sql`UPDATE lancamentos_despesas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}::uuid`;
@@ -342,6 +347,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+    // --- PARECER ---
     if (body.acao === 'salvar_parecer') {
       await sql`
         UPDATE competencias
@@ -357,6 +363,49 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     return NextResponse.json({ error: 'Ação inválida' }, { status: 400 });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    const { searchParams } = new URL(req.url);
+    const resp = searchParams.get('responsavel') || 'Operador não identificado';
+
+    // Garante que a competência existe antes de remover os filhos
+    const [existente] = await sql`
+      SELECT id FROM competencias WHERE id = ${id}::uuid
+    `;
+    if (!existente) {
+      return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
+    }
+
+    // Regista o responsável nos itens antes da exclusão (caso exista trigger de auditoria)
+    await sql`UPDATE lancamentos_despesas SET responsavel_registro = ${resp} WHERE competencia_id = ${id}::uuid`;
+    await sql`UPDATE execucao_rubricas SET responsavel_registro = ${resp} WHERE competencia_id = ${id}::uuid`;
+    await sql`UPDATE resumo_bancario_contas SET responsavel_registro = ${resp} WHERE competencia_id = ${id}::uuid`;
+
+    // Remove registos filhos para evitar violação de chave estrangeira
+    await sql`DELETE FROM lancamentos_despesas WHERE competencia_id = ${id}::uuid`;
+    await sql`DELETE FROM execucao_rubricas WHERE competencia_id = ${id}::uuid`;
+    await sql`DELETE FROM resumo_bancario_contas WHERE competencia_id = ${id}::uuid`;
+    await sql`DELETE FROM repasses_entradas WHERE competencia_id = ${id}::uuid`;
+    await sql`DELETE FROM conciliacao_divergencias WHERE competencia_id = ${id}::uuid`;
+    await sql`DELETE FROM audit_logs WHERE competencia_id = ${id}::uuid`;
+
+    const removida = await sql`
+      DELETE FROM competencias
+      WHERE id = ${id}::uuid
+      RETURNING id
+    `;
+
+    if (removida.length === 0) {
+      return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
+    }
+
+    return NextResponse.json({ ok: true, id: removida[0].id });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
