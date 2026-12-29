@@ -33,6 +33,18 @@ type ContratoItem = {
   competencias?: CompetenciaResumo[];
 };
 
+type ResumoGrupoRubrica = {
+  grupo: string;
+  qtd: number;
+  global: number;
+  prevMensal: number;
+  execMes: number;
+  acumulado: number;
+  saldoFinal: number;
+};
+
+type TotaisRubricas = Omit<ResumoGrupoRubrica, "grupo" | "qtd">;
+
 const fmtMoeda = (v: unknown) =>
   Number(v || 0).toLocaleString("pt-BR", {
     style: "currency",
@@ -1633,8 +1645,8 @@ export default function SisContPage() {
 
       {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO + SALDO POR GRUPO E TOTAL */}
       {aba === "rubricas" && (() => {
-        const resumoPorGrupo = Object.values(
-          rubricas.reduce((acc: Record<string, any>, rb: any) => {
+        const resumoPorGrupo: ResumoGrupoRubrica[] = Object.values(
+          rubricas.reduce<Record<string, ResumoGrupoRubrica>>((acc, rb: any) => {
             const g = rb.grupo || "OUTROS";
             if (!acc[g]) {
               acc[g] = {
@@ -1655,10 +1667,10 @@ export default function SisContPage() {
             acc[g].saldoFinal += Number(rb.saldo_final || 0);
             return acc;
           }, {})
-        ).sort((a: any, b: any) => String(a.grupo).localeCompare(String(b.grupo)));
+        ).sort((a, b) => a.grupo.localeCompare(b.grupo));
 
-        const totalGeral = resumoPorGrupo.reduce(
-          (acc: any, g: any) => ({
+        const totalGeral: TotaisRubricas = resumoPorGrupo.reduce<TotaisRubricas>(
+          (acc, g) => ({
             global: acc.global + g.global,
             prevMensal: acc.prevMensal + g.prevMensal,
             execMes: acc.execMes + g.execMes,
@@ -1798,9 +1810,8 @@ export default function SisContPage() {
                   Resumo Automático por Grupo
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {resumoPorGrupo.map((g: any) => {
-                    const estourado =
-                      g.prevMensal > 0 && g.execMes > g.prevMensal;
+                  {resumoPorGrupo.map((g) => {
+                    const estourado = g.prevMensal > 0 && g.execMes > g.prevMensal;
                     return (
                       <div
                         key={g.grupo}
