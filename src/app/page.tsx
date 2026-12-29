@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { gerarRelatorioDocx } from "@/lib/gerarRelatorioDocx";
 
 type UnidadeItem = {
   id?: string;
@@ -392,7 +391,18 @@ export default function SisContPage() {
     setBaixandoDocx(true);
     setErroBanner(null);
     try {
-      await gerarRelatorioDocx(dados);
+      const mod: any = await import("@/lib/gerarRelatorioDocx");
+      const fn =
+        mod.gerarRelatorioDocx ||
+        mod.gerarRelatorioCompetenciaDocx ||
+        mod.exportarRelatorioDocx ||
+        mod.default;
+      if (typeof fn !== "function") {
+        throw new Error(
+          "Função de exportação não encontrada em @/lib/gerarRelatorioDocx."
+        );
+      }
+      await fn(dados);
     } catch (err: any) {
       setErroBanner(err.message || "Falha ao gerar relatório .docx.");
     } finally {
@@ -454,7 +464,7 @@ export default function SisContPage() {
             onClick={handleBaixarDocx}
             className="bg-slate-900 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg"
           >
-            {baixandoDocx ? "Gerando..." : "Baixar Relatório (.docx)"}
+            {baixandoDocx ? "A gerar..." : "Baixar Relatório (.docx)"}
           </button>
         </div>
       </header>
@@ -832,7 +842,9 @@ export default function SisContPage() {
             {dados.competencia?.unidade_especifica_nome || "CONSOLIDADO"}
           </div>
           <div className="w-full text-slate-600">
-            <span className="font-semibold">Unidades do Contrato ({(dados.unidadesContrato || []).length}):</span>{" "}
+            <span className="font-semibold">
+              Unidades do Contrato ({(dados.unidadesContrato || []).length}):
+            </span>{" "}
             {(dados.unidadesContrato || [])
               .map((u: any) => u.nome_unidade)
               .join(" | ") || dados.contrato?.unidade_nome}
