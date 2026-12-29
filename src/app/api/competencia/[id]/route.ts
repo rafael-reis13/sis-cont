@@ -3,129 +3,136 @@ import { sql } from '@/lib/db';
 
 const UUID_NULO = '00000000-0000-0000-0000-000000000000';
 
-export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET() {
   try {
-    const { id } = await params;
-
-    const [competencia] = await sql`
-      SELECT comp.*, u.nome_unidade AS unidade_especifica_nome, u.cnpj_cnes AS unidade_especifica_cnpj
-      FROM competencias comp
-      LEFT JOIN contrato_unidades u ON u.id = comp.unidade_id
-      WHERE comp.id = ${id}::uuid
+    const contratos = await sql`
+      SELECT c.*,
+        COALESCE(
+          (SELECT json_agg(u ORDER BY u.criado_em ASC)
+           FROM contrato_unidades u WHERE u.contrato_id = c.id),
+          '[]'::json
+        ) AS unidades,
+        COALESCE(
+          (SELECT json_agg(
+             json_build_object(
+               'id', comp.id,
+               'contrato_id', comp.contrato_id,
+               'unidade_id', comp.unidade_id,
+               'unidade_nome', u.nome_unidade,
+               'ano', comp.ano,
+               'mes', comp.mes,
+               'trimestre', comp.trimestre,
+               'status', comp.status
+             ) ORDER BY comp.ano DESC, comp.mes DESC
+           )
+           FROM competencias comp
+           LEFT JOIN contrato_unidades u ON u.id = comp.unidade_id
+           WHERE comp.contrato_id = c.id),
+          '[]'::json
+        ) AS competencias
+      FROM contratos_gestao c
+      ORDER BY c.criado_em DESC
     `;
-    if (!competencia) {
-      return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
+    return NextResponse.json(contratos);
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+
+    if (body.tipo === 'contrato') {
+      const unidades: any[] = Array.isArray(body.unidades)
+        ? body.unidades.filter((u: any) => u?.nome_unidade && String(u.nome_unidade).trim() !== '')
+        : [];
+
+      const resumoUnidades =
+        unidades.length > 0
+          ? unidades.map((u: any) => u.nome_unidade.trim()).join(' | ')
+          : body.unidade_nome || 'Unidade não informada';
+
+      const [novo] = await sql`
+        INSERT INTO contratos_gestao (
+          numero_contrato, portaria_comissao, os_razao_social, os_cnpj,
+          os_endereco, os_site, unidade_nome, unidade_cnpj, unidade_endereco,
+          gestor_responsavel, teto_rateio_pct
+        ) VALUES (
+          ${body.numero_contrato}, ${body.portaria_comissao || ''}, ${body.os_razao_social}, ${body.os_cnpj},
+          ${body.os_endereco || ''}, ${body.os_site || ''}, ${resumoUnidades}, ${unidades[0]?.cnpj_cnes || body.unidade_cnpj || ''},
+          ${unidades[0]?.endereco || body.unidade_endereco || ''}, ${body.gestor_responsavel || ''}, ${Number(body.teto_rateio_pct || 3)}
+        )
+        RETURNING *
+      `;
+
+      for (const u of unidades) {
+        await sql`
+          INSERT INTO contrato_unidades (contrato_id, nome_unidade, cnpj_cnes, endereco)
+          VALUES (${novo.id}::uuid, ${u.nome_unidade.trim()}, ${u.cnpj_cnes || ''}, ${u.endereco || ''})
+        `;
+      }
+
+      return NextResponse.json(novo);
     }
 
-    const unidadeIdFiltro = competencia.unidade_id || null;
+    if (body.tipo === 'competencia') {
+      const unidadeId = body.unidade_id && body.unidade_id !== 'CONSOLIDADO' ? body.unidade_id : null;
+      const anoNovo = Number(body.ano);
+      const mesNovo = Number(body.mes);
 
-    const [contrato] = await sql`
-      SELECT * FROM contratos_gestao WHERE id = ${competencia.contrato_id}::uuid
-    `;
-    const unidadesContrato = await sql`
-      SELECT * FROM contrato_unidades
-      WHERE contrato_id = ${competencia.contrato_id}::uuid
-      ORDER BY criado_em ASC
-    `;
-    const [conciliacao] = await sql`
-      SELECT * FROM vw_motor_conciliacao_mensal WHERE competencia_id = ${id}::uuid
-    `;
-    const repasses = await sql`
-      SELECT * FROM repasses_entradas
-      WHERE competencia_id = ${id}::uuid
-      ORDER BY data_credito ASC
-    `;
-    const contas = await sql`
-      SELECT * FROM resumo_bancario_contas
-      WHERE competencia_id = ${id}::uuid
-      ORDER BY finalidade ASC
-    `;
+      const [novaComp] = await sql`
+        INSERT INTO competencias (contrato_id, unidade_id, ano, mes, status)
+        VALUES (${body.contrato_id}::uuid, ${unidadeId}::uuid, ${anoNovo}, ${mesNovo}, 'em_revisao')
+        RETURNING *
+      `;
 
-    const rubricas = await sql`
-      SELECT
-        er.*,
-        COALESCE(
-          NULLIF(er.valor_global_previsto, 0),
-          (
-            SELECT MAX(er2.valor_global_previsto)
-            FROM execucao_rubricas er2
-            JOIN competencias c2 ON c2.id = er2.competencia_id
-            WHERE c2.contrato_id = ${competencia.contrato_id}::uuid
-              AND COALESCE(c2.unidade_id, ${UUID_NULO}::uuid) = COALESCE(${unidadeIdFiltro}::uuid, ${UUID_NULO}::uuid)
-              AND er2.grupo = er.grupo
-              AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
-          ),
-          0
-        ) AS valor_global_exibido,
-        COALESCE(
-          (
-            SELECT SUM(er2.valor_executado)
-            FROM execucao_rubricas er2
-            JOIN competencias c2 ON c2.id = er2.competencia_id
-            WHERE c2.contrato_id = ${competencia.contrato_id}::uuid
-              AND COALESCE(c2.unidade_id, ${UUID_NULO}::uuid) = COALESCE(${unidadeIdFiltro}::uuid, ${UUID_NULO}::uuid)
-              AND er2.grupo = er.grupo
-              AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
-              AND (c2.ano < ${competencia.ano} OR (c2.ano = ${competencia.ano} AND c2.mes <= ${competencia.mes}))
-          ),
-          er.valor_executado
-        ) AS acumulado_ate_mes,
-        COALESCE(
-          (
-            SELECT SUM(er2.valor_executado)
-            FROM execucao_rubricas er2
-            JOIN competencias c2 ON c2.id = er2.competencia_id
-            WHERE c2.contrato_id = ${competencia.contrato_id}::uuid
-              AND COALESCE(c2.unidade_id, ${UUID_NULO}::uuid) = COALESCE(${unidadeIdFiltro}::uuid, ${UUID_NULO}::uuid)
-              AND er2.grupo = er.grupo
-              AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
-              AND (c2.ano < ${competencia.ano} OR (c2.ano = ${competencia.ano} AND c2.mes < ${competencia.mes}))
-          ),
-          0
-        ) AS acumulado_anterior
-      FROM execucao_rubricas er
-      WHERE er.competencia_id = ${id}::uuid
-      ORDER BY er.grupo ASC, er.nome_rubrica ASC
-    `;
+      // Busca a competência anterior mais recente do mesmo contrato e escopo de unidade
+      const [compAnterior] = await sql`
+        SELECT id
+        FROM competencias
+        WHERE contrato_id = ${body.contrato_id}::uuid
+          AND COALESCE(unidade_id, ${UUID_NULO}::uuid) = COALESCE(${unidadeId}::uuid, ${UUID_NULO}::uuid)
+          AND (ano < ${anoNovo} OR (ano = ${anoNovo} AND mes < ${mesNovo}))
+        ORDER BY ano DESC, mes DESC
+        LIMIT 1
+      `;
 
-    const rubricasComSaldo = rubricas.map((rb: any) => {
-      const global = Number(rb.valor_global_exibido || 0);
-      const acumulado = Number(rb.acumulado_ate_mes || 0);
-      return {
-        ...rb,
-        valor_global_previsto: global,
-        acumulado_anterior: Number(rb.acumulado_anterior || 0),
-        acumulado_ate_mes: acumulado,
-        saldo_final: global - acumulado,
-      };
-    });
+      if (compAnterior?.id) {
+        const rubricasAnteriores = await sql`
+          SELECT grupo, nome_rubrica, valor_global_previsto, custo_mensal_previsto
+          FROM execucao_rubricas
+          WHERE competencia_id = ${compAnterior.id}::uuid
+          ORDER BY grupo ASC, nome_rubrica ASC
+        `;
 
-    const lancamentos = await sql`
-      SELECT l.*, a.tipo_alerta
-      FROM lancamentos_despesas l
-      LEFT JOIN vw_alertas_inconsistencias a ON a.lancamento_id = l.id
-      WHERE l.competencia_id = ${id}::uuid
-      ORDER BY l.data_pagamento ASC, l.criado_em ASC
-    `;
-    const divergencias = await sql`
-      SELECT * FROM conciliacao_divergencias WHERE competencia_id = ${id}::uuid
-    `;
-    const logs = await sql`
-      SELECT * FROM audit_logs WHERE competencia_id = ${id}::uuid ORDER BY criado_em DESC LIMIT 150
-    `;
+        for (const rb of rubricasAnteriores) {
+          await sql`
+            INSERT INTO execucao_rubricas (
+              competencia_id,
+              grupo,
+              nome_rubrica,
+              valor_global_previsto,
+              custo_mensal_previsto,
+              valor_executado,
+              responsavel_registro
+            ) VALUES (
+              ${novaComp.id}::uuid,
+              ${rb.grupo},
+              ${rb.nome_rubrica},
+              ${Number(rb.valor_global_previsto || 0)},
+              ${Number(rb.custo_mensal_previsto || 0)},
+              0,
+              ${body.responsavel || 'Clonagem automática de competência'}
+            )
+          `;
+        }
+      }
 
-    return NextResponse.json({
-      contrato,
-      unidadesContrato,
-      competencia,
-      conciliacao,
-      repasses,
-      contas,
-      rubricas: rubricasComSaldo,
-      lancamentos,
-      divergencias,
-      logs,
-    });
+      return NextResponse.json(novaComp);
+    }
+
+    return NextResponse.json({ error: 'Tipo de operação inválido' }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
