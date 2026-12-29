@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type UnidadeItem = {
   id?: string;
@@ -113,6 +113,44 @@ export default function SisContPage() {
   const [avisoBanner, setAvisoBanner] = useState<string | null>(null);
   const [baixandoDocx, setBaixandoDocx] = useState(false);
 
+  const avisoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const erroTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const mostrarAviso = useCallback((mensagem: string | null) => {
+    if (avisoTimerRef.current) {
+      clearTimeout(avisoTimerRef.current);
+      avisoTimerRef.current = null;
+    }
+    setAvisoBanner(mensagem);
+    if (mensagem) {
+      avisoTimerRef.current = setTimeout(() => {
+        setAvisoBanner(null);
+        avisoTimerRef.current = null;
+      }, 4000);
+    }
+  }, []);
+
+  const mostrarErro = useCallback((mensagem: string | null) => {
+    if (erroTimerRef.current) {
+      clearTimeout(erroTimerRef.current);
+      erroTimerRef.current = null;
+    }
+    setErroBanner(mensagem);
+    if (mensagem) {
+      erroTimerRef.current = setTimeout(() => {
+        setErroBanner(null);
+        erroTimerRef.current = null;
+      }, 7000);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (avisoTimerRef.current) clearTimeout(avisoTimerRef.current);
+      if (erroTimerRef.current) clearTimeout(erroTimerRef.current);
+    };
+  }, []);
+
   const [contratos, setContratos] = useState<ContratoItem[]>([]);
   const [filtroContratoId, setFiltroContratoId] = useState<string>("TODOS");
   const [competenciaId, setCompetenciaId] = useState<string>("");
@@ -188,7 +226,7 @@ export default function SisContPage() {
         setDados(null);
       }
     } catch (err: any) {
-      setErroBanner(err.message || "Falha ao carregar contratos.");
+      mostrarErro(err.message || "Falha ao carregar contratos.");
     }
   }
 
@@ -215,7 +253,7 @@ export default function SisContPage() {
         });
       }
     } catch (err: any) {
-      setErroBanner(err.message || "Falha ao carregar competência.");
+      mostrarErro(err.message || "Falha ao carregar competência.");
     }
   }
 
@@ -259,12 +297,12 @@ export default function SisContPage() {
 
   async function salvarContrato(e: React.FormEvent) {
     e.preventDefault();
-    setErroBanner(null);
-    setAvisoBanner(null);
+    mostrarErro(null);
+    mostrarAviso(null);
 
     const resp = responsavel.trim();
     if (!resp) {
-      setErroBanner("Informe o Responsável pelo lançamento/alteração no topo.");
+      mostrarErro("Informe o Responsável pelo lançamento/alteração no topo.");
       return;
     }
 
@@ -288,19 +326,19 @@ export default function SisContPage() {
     });
     const json = await res.json();
     if (!res.ok) {
-      setErroBanner(json.error || "Erro ao salvar contrato.");
+      mostrarErro(json.error || "Erro ao salvar contrato.");
       return;
     }
 
     setEditContratoId(null);
     setContratoForm(vazioContratoForm());
-    setAvisoBanner("Contrato salvo com sucesso.");
+    mostrarAviso("Contrato salvo com sucesso.");
     await carregarContratos(json.id || competenciaId);
   }
 
   async function excluirContrato(id: string) {
-    setErroBanner(null);
-    setAvisoBanner(null);
+    mostrarErro(null);
+    mostrarAviso(null);
     const res = await fetch(
       `/api/contratos?id=${encodeURIComponent(id)}&responsavel=${encodeURIComponent(
         responsavel.trim() || "Operador"
@@ -309,24 +347,24 @@ export default function SisContPage() {
     );
     const json = await res.json();
     if (!res.ok) {
-      setErroBanner(json.error || "Não foi possível excluir o contrato.");
+      mostrarErro(json.error || "Não foi possível excluir o contrato.");
       return;
     }
-    setAvisoBanner("Contrato excluído.");
+    mostrarAviso("Contrato excluído.");
     await carregarContratos();
   }
 
   async function criarCompetencia() {
-    setErroBanner(null);
-    setAvisoBanner(null);
+    mostrarErro(null);
+    mostrarAviso(null);
 
     const resp = responsavel.trim();
     if (!resp) {
-      setErroBanner("Informe o Responsável pelo lançamento/alteração no topo.");
+      mostrarErro("Informe o Responsável pelo lançamento/alteração no topo.");
       return;
     }
     if (!contratoNovaComp) {
-      setErroBanner("Selecione um contrato para criar a competência.");
+      mostrarErro("Selecione um contrato para criar a competência.");
       return;
     }
 
@@ -344,17 +382,17 @@ export default function SisContPage() {
     });
     const json = await res.json();
     if (!res.ok) {
-      setErroBanner(json.error || "Erro ao criar competência.");
+      mostrarErro(json.error || "Erro ao criar competência.");
       return;
     }
-    setAvisoBanner("Competência criada com clonagem de rubricas e saldos.");
+    mostrarAviso("Competência criada com clonagem de rubricas e saldos.");
     await carregarContratos(json.id);
   }
 
   async function excluirCompetenciaAtual() {
     if (!competenciaId) return;
-    setErroBanner(null);
-    setAvisoBanner(null);
+    mostrarErro(null);
+    mostrarAviso(null);
     const res = await fetch(
       `/api/competencia/${encodeURIComponent(
         competenciaId
@@ -363,26 +401,26 @@ export default function SisContPage() {
     );
     const json = await res.json();
     if (!res.ok) {
-      setErroBanner(json.error || "Erro ao excluir competência.");
+      mostrarErro(json.error || "Erro ao excluir competência.");
       return;
     }
-    setAvisoBanner("Competência excluída.");
+    mostrarAviso("Competência excluída.");
     setDados(null);
     await carregarContratos();
   }
 
   async function acaoCompetencia(payload: Record<string, any>, msgSucesso: string) {
     if (!competenciaId) {
-      setErroBanner("Selecione uma competência antes de lançar.");
+      mostrarErro("Selecione uma competência antes de lançar.");
       return;
     }
     const resp = responsavel.trim();
     if (!resp) {
-      setErroBanner("Informe o Responsável pelo lançamento/alteração no topo.");
+      mostrarErro("Informe o Responsável pelo lançamento/alteração no topo.");
       return;
     }
-    setErroBanner(null);
-    setAvisoBanner(null);
+    mostrarErro(null);
+    mostrarAviso(null);
 
     const res = await fetch(`/api/competencia/${competenciaId}`, {
       method: "POST",
@@ -391,17 +429,17 @@ export default function SisContPage() {
     });
     const json = await res.json();
     if (!res.ok) {
-      setErroBanner(json.error || "Erro na operação.");
+      mostrarErro(json.error || "Erro na operação.");
       return;
     }
-    setAvisoBanner(msgSucesso);
+    mostrarAviso(msgSucesso);
     await carregarCompetencia(competenciaId);
   }
 
   async function handleBaixarDocx() {
     if (!dados) return;
     setBaixandoDocx(true);
-    setErroBanner(null);
+    mostrarErro(null);
     try {
       const mod: any = await import("@/lib/gerarRelatorioDocx");
       const fn =
@@ -415,8 +453,9 @@ export default function SisContPage() {
         );
       }
       await fn(dados);
+      mostrarAviso("Relatório (.docx) gerado com sucesso.");
     } catch (err: any) {
-      setErroBanner(err.message || "Falha ao gerar relatório .docx.");
+      mostrarErro(err.message || "Falha ao gerar relatório .docx.");
     } finally {
       setBaixandoDocx(false);
     }
@@ -476,7 +515,7 @@ export default function SisContPage() {
             onClick={handleBaixarDocx}
             className="bg-slate-900 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg"
           >
-            {baixandoDocx ? "A gerar..." : "Baixar Relatório (.docx)"}
+            {baixandoDocx ? "Gerando..." : "Baixar Relatório (.docx)"}
           </button>
         </div>
       </header>
@@ -487,7 +526,7 @@ export default function SisContPage() {
           <span>{erroBanner}</span>
           <button
             type="button"
-            onClick={() => setErroBanner(null)}
+            onClick={() => mostrarErro(null)}
             className="text-xs underline font-medium"
           >
             Fechar
@@ -499,7 +538,7 @@ export default function SisContPage() {
           <span>{avisoBanner}</span>
           <button
             type="button"
-            onClick={() => setAvisoBanner(null)}
+            onClick={() => mostrarAviso(null)}
             className="text-xs underline font-medium"
           >
             Fechar
@@ -1710,7 +1749,6 @@ export default function SisContPage() {
               </div>
             </div>
 
-            {/* Formulário */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1803,7 +1841,6 @@ export default function SisContPage() {
               </button>
             </form>
 
-            {/* Resumo Automático por Grupo + Total Geral */}
             {resumoPorGrupo.length > 0 && (
               <div className="space-y-3">
                 <div className="text-xs font-semibold text-slate-700">
@@ -1869,7 +1906,6 @@ export default function SisContPage() {
                     );
                   })}
 
-                  {/* Card do Total Geral de Todas as Rubricas */}
                   <div
                     className={`rounded-xl border-2 p-3.5 text-xs space-y-1.5 ${
                       totalEstourado || totalGeral.saldoFinal < 0
@@ -1926,7 +1962,6 @@ export default function SisContPage() {
               </div>
             )}
 
-            {/* Tabela Detalhada */}
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
