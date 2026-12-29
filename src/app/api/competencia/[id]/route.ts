@@ -17,7 +17,64 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     const unidadesContrato = await sql`SELECT * FROM contrato_unidades WHERE contrato_id = ${competencia.contrato_id} ORDER BY criado_em ASC`;
     const [conciliacao] = await sql`SELECT * FROM vw_motor_conciliacao_mensal WHERE competencia_id = ${id}`;
     const repasses = await sql`SELECT * FROM repasses_entradas WHERE competencia_id = ${id} ORDER BY data_credito ASC`;
-    const contas = await sql`SELECT * FROM resumo_bancario_contas WHERE competencia_id = ${id} ORDER BY ordem ASC, finalidade ASC`;
+    const rubricas = await sql`
+      SELECT
+        er.*,
+        COALESCE(
+          NULLIF(er.valor_global_previsto, 0),
+          (
+            SELECT MAX(er2.valor_global_previsto)
+            FROM execucao_rubricas er2
+            JOIN competencias c2 ON c2.id = er2.competencia_id
+            WHERE c2.contrato_id = ${competencia.contrato_id}
+              AND COALESCE(c2.unidade_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(${competencia.unidade_id}, '00000000-0000-0000-0000-000000000000'::uuid)
+              AND er2.grupo = er.grupo
+              AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
+          ),
+          0
+        ) AS valor_global_exibido,
+        COALESCE(
+          (
+            SELECT SUM(er2.valor_executado)
+            FROM execucao_rubricas er2
+            JOIN competencias c2 ON c2.id = er2.competencia_id
+            WHERE c2.contrato_id = ${competencia.contrato_id}
+              AND COALESCE(c2.unidade_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(${competencia.unidade_id}, '00000000-0000-0000-0000-000000000000'::uuid)
+              AND er2.grupo = er.grupo
+              AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
+              AND (c2.ano < ${competencia.ano} OR (c2.ano = ${competencia.ano} AND c2.mes <= ${competencia.mes}))
+          ),
+          er.valor_executado
+        ) AS acumulado_ate_mes,
+        COALESCE(
+          (
+            SELECT SUM(er2.valor_executado)
+            FROM execucao_rubricas er2
+            JOIN competencias c2 ON c2.id = er2.competencia_id
+            WHERE c2.contrato_id = ${competencia.contrato_id}
+              AND COALESCE(c2.unidade_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(${competencia.unidade_id}, '00000000-0000-0000-0000-000000000000'::uuid)
+              AND er2.grupo = er.grupo
+              AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
+              AND (c2.ano < ${competencia.ano} OR (c2.ano = ${competencia.ano} AND c2.mes < ${competencia.mes}))
+          ),
+          0
+        ) AS acumulado_anterior
+      FROM execucao_rubricas er
+      WHERE er.competencia_id = ${id}
+      ORDER BY er.grupo ASC, er.ordem ASC, er.nome_rubrica ASC
+    `;
+
+    const rubricasComSaldo = rubricas.map((rb: any) => {
+      const global = Number(rb.valor_global_exibido || 0);
+      const acumulado = Number(rb.acumulado_ate_mes || 0);
+      return {
+        ...rb,
+        valor_global_previsto: global,
+        acumulado_anterior: Number(rb.acumulado_anterior || 0),
+        acumulado_ate_mes: acumulado,
+        saldo_final: global - acumulado,
+      };
+    });
     const rubricas = await sql`SELECT * FROM execucao_rubricas WHERE competencia_id = ${id} ORDER BY grupo ASC, ordem ASC, nome_rubrica ASC`;
     const lancamentos = await sql`
       SELECT l.*, a.tipo_alerta
@@ -36,7 +93,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       conciliacao,
       repasses,
       contas,
-      rubricas,
+      rubricas: rubricasComSaldo,
       lancamentos,
       divergencias,
       logs,
@@ -108,9 +165,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (body.acao === 'add_rubrica') {
       await sql`
         INSERT INTO execucao_rubricas (
-          competencia_id, grupo, nome_rubrica, custo_mensal_previsto, valor_executado, responsavel_registro
+          competencia_id, grupo, nome_rubrica, valor_global_previsto,
+          custo_mensal_previsto, valor_executado, responsavel_registro
         ) VALUES (
           ${id}, ${body.grupo}, ${body.nome_rubrica},
+          ${Number(body.valor_global_previsto || 0)},
           ${Number(body.custo_mensal_previsto || 0)}, ${Number(body.valor_executado || 0)}, ${resp}
         )
       `;
@@ -122,6 +181,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         UPDATE execucao_rubricas
         SET grupo = ${body.grupo},
             nome_rubrica = ${body.nome_rubrica},
+            valor_global_previsto = ${Number(body.valor_global_previsto || 0)},
             custo_mensal_previsto = ${Number(body.custo_mensal_previsto || 0)},
             valor_executado = ${Number(body.valor_executado || 0)},
             responsavel_registro = ${resp}
