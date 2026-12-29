@@ -78,6 +78,7 @@ export async function POST(req: Request) {
       const unidadeId = body.unidade_id && body.unidade_id !== 'CONSOLIDADO' ? body.unidade_id : null;
       const anoNovo = Number(body.ano);
       const mesNovo = Number(body.mes);
+      const resp = body.responsavel || 'Clonagem automática de competência';
 
       const [novaComp] = await sql`
         INSERT INTO competencias (contrato_id, unidade_id, ano, mes, status)
@@ -120,7 +121,43 @@ export async function POST(req: Request) {
               ${Number(rb.valor_global_previsto || 0)},
               ${Number(rb.custo_mensal_previsto || 0)},
               0,
-              ${body.responsavel || 'Clonagem automática de competência'}
+              ${resp}
+            )
+          `;
+        }
+
+        const contasAnteriores = await sql`
+          SELECT finalidade, tipo_conta, numero_conta, saldo_final
+          FROM resumo_bancario_contas
+          WHERE competencia_id = ${compAnterior.id}::uuid
+          ORDER BY finalidade ASC, tipo_conta ASC
+        `;
+
+        for (const ct of contasAnteriores) {
+          const saldoInicialHerdado = Number(ct.saldo_final || 0);
+          await sql`
+            INSERT INTO resumo_bancario_contas (
+              competencia_id,
+              finalidade,
+              tipo_conta,
+              numero_conta,
+              saldo_inicial,
+              entradas,
+              saidas,
+              receitas_financeiras,
+              saldo_final,
+              responsavel_registro
+            ) VALUES (
+              ${novaComp.id}::uuid,
+              ${ct.finalidade},
+              ${ct.tipo_conta},
+              ${ct.numero_conta || ''},
+              ${saldoInicialHerdado},
+              0,
+              0,
+              0,
+              ${saldoInicialHerdado},
+              ${resp}
             )
           `;
         }
