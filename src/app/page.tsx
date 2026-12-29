@@ -1,123 +1,183 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { exportarRelatorioDocx } from "@/lib/gerarRelatorioDocx";
+import React, { useEffect, useMemo, useState } from "react";
+import { gerarRelatorioDocx } from "@/lib/gerarRelatorioDocx";
 
-function fmtMoeda(v: any) {
-  return Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
+type UnidadeItem = {
+  id?: string;
+  nome_unidade: string;
+  cnpj_cnes?: string;
+  endereco?: string;
+};
 
-function fmtData(d: any) {
-  if (!d) return "-";
-  const dt = new Date(String(d).slice(0, 10) + "T12:00:00");
-  return isNaN(dt.getTime()) ? String(d) : dt.toLocaleDateString("pt-BR");
-}
+type CompetenciaResumo = {
+  id: string;
+  contrato_id: string;
+  unidade_id: string | null;
+  unidade_nome?: string | null;
+  ano: number;
+  mes: number;
+  trimestre?: number | null;
+  status?: string | null;
+};
+
+type ContratoItem = {
+  id: string;
+  numero_contrato: string;
+  portaria_comissao?: string | null;
+  os_razao_social: string;
+  os_cnpj: string;
+  unidade_nome?: string | null;
+  gestor_responsavel?: string | null;
+  teto_rateio_pct?: number | null;
+  unidades?: UnidadeItem[];
+  competencias?: CompetenciaResumo[];
+};
+
+const fmtMoeda = (v: unknown) =>
+  Number(v || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+
+const fmtData = (v: unknown) => {
+  if (!v) return "-";
+  const s = String(v).slice(0, 10);
+  const parts = s.split("-");
+  if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  return s;
+};
+
+const vazioUnidade = (): UnidadeItem => ({
+  nome_unidade: "",
+  cnpj_cnes: "",
+  endereco: "",
+});
+
+const vazioContratoForm = () => ({
+  numero_contrato: "",
+  portaria_comissao: "",
+  teto_rateio_pct: "3.00",
+  os_razao_social: "",
+  os_cnpj: "",
+  gestor_responsavel: "",
+  unidades: [vazioUnidade()],
+});
+
+const vazioLancamentoForm = () => ({
+  data_pagamento: "",
+  tipo_documento: "NF",
+  numero_documento: "",
+  valor_principal: "",
+  valor_multa_juros: "0",
+  valor_total_pago: "",
+  favorecido_informado: "",
+  fluxo_caixa_categoria: "",
+  meio_conciliacao: "Extrato Bancário",
+  observacao_conciliacao: "",
+});
+
+const vazioRubricaForm = () => ({
+  grupo: "A_PESSOAL",
+  nome_rubrica: "",
+  valor_global_previsto: "",
+  custo_mensal_previsto: "",
+  valor_executado: "",
+});
+
+const vazioContaForm = () => ({
+  finalidade: "MOVIMENTO",
+  tipo_conta: "CORRENTE",
+  numero_conta: "",
+  saldo_inicial: "0",
+  entradas: "0",
+  saidas: "0",
+  receitas_financeiras: "0",
+  saldo_final: "0",
+});
 
 export default function SisContPage() {
-  const [responsavel, setResponsavel] = useState("");
-  const [contratos, setContratos] = useState<any[]>([]);
+  const [responsavel, setResponsavel] = useState("Rafael Reis");
+  const [erroBanner, setErroBanner] = useState<string | null>(null);
+  const [avisoBanner, setAvisoBanner] = useState<string | null>(null);
+  const [baixandoDocx, setBaixandoDocx] = useState(false);
+
+  const [contratos, setContratos] = useState<ContratoItem[]>([]);
   const [filtroContratoId, setFiltroContratoId] = useState<string>("TODOS");
   const [competenciaId, setCompetenciaId] = useState<string>("");
+
+  // Nova competência
+  const [contratoNovaComp, setContratoNovaComp] = useState<string>("");
+  const [unidadeNovaComp, setUnidadeNovaComp] = useState<string>("CONSOLIDADO");
+  const [mesComp, setMesComp] = useState<string>("10");
+  const [anoComp, setAnoComp] = useState<string>("2026");
+
+  // Cadastro / Edição de Contrato
+  const [editContratoId, setEditContratoId] = useState<string | null>(null);
+  const [contratoForm, setContratoForm] = useState(vazioContratoForm());
+
+  // Dados da competência selecionada
   const [dados, setDados] = useState<any>(null);
-  const [aba, setAba] = useState<"lancamentos" | "contas_repasses" | "rubricas" | "conciliacao" | "auditoria">("lancamentos");
-  const [msg, setMsg] = useState("");
-  const [erro, setErro] = useState("");
+  const [aba, setAba] = useState<
+    "lancamentos" | "contas" | "rubricas" | "divergencias" | "auditoria"
+  >("lancamentos");
 
-  // Novo contrato com múltiplas unidades
-  const [novoContrato, setNovoContrato] = useState({
-    numero_contrato: "",
-    portaria_comissao: "",
-    os_razao_social: "",
-    os_cnpj: "",
-    os_endereco: "",
-    os_site: "",
-    gestor_responsavel: "",
-    teto_rateio_pct: "3.00",
-    unidades: [{ nome_unidade: "", cnpj_cnes: "", endereco: "" }],
-  });
-
-  // Edição de contrato e competência
-  const [editandoContrato, setEditandoContrato] = useState<any>(null);
-  const [editandoComp, setEditandoComp] = useState<any>(null);
-
-  const [contratoSelecionadoNovaComp, setContratoSelecionadoNovaComp] = useState("");
-  const [unidadeNovaComp, setUnidadeNovaComp] = useState("CONSOLIDADO");
-  const [anoComp, setAnoComp] = useState("2026");
-  const [mesComp, setMesComp] = useState("4");
-
-  // Formulários de alimentação própria
-  const [repasseForm, setRepasseForm] = useState({ data_credito: "", descricao: "Repasse Contrato de Gestão", valor: "" });
-  const [editRepasseId, setEditRepasseId] = useState<string | null>(null);
-
-  const [contaForm, setContaForm] = useState({
-    finalidade: "CUSTEIO",
-    tipo_conta: "Conta Corrente",
-    numero_conta: "",
-    saldo_inicial: "",
-    entradas: "",
-    saidas: "",
-    receitas_financeiras: "",
-    saldo_final: "",
-  });
-  const [editContaId, setEditContaId] = useState<string | null>(null);
-
-  const [rubricaForm, setRubricaForm] = useState({
-    grupo: "A_PESSOAL",
-    nome_rubrica: "",
-    valor_global_previsto: "",
-    custo_mensal_previsto: "",
-    valor_executado: "",
-  });
-  const [editRubricaId, setEditRubricaId] = useState<string | null>(null);
-
-  const [lancForm, setLancForm] = useState({
-    data_pagamento: "",
-    tipo_documento: "NF",
-    numero_documento: "",
-    favorecido_informado: "",
-    fluxo_caixa_categoria: "",
-    valor_despesa: "",
-    meio_conciliacao: "Extrato Bancário",
-    observacao_conciliacao: "",
-  });
+  // Formulários e edições das abas
+  const [lancamentoForm, setLancamentoForm] = useState(vazioLancamentoForm());
   const [editLancId, setEditLancId] = useState<string | null>(null);
 
-  const [divForm, setDivForm] = useState({
-    eixo: "PROVISAO",
-    valor_planilha_d: "",
-    valor_planilha_k: "",
+  const [contaForm, setContaForm] = useState(vazioContaForm());
+  const [editContaId, setEditContaId] = useState<string | null>(null);
+
+  const [repasseForm, setRepasseForm] = useState({
+    data_credito: "",
+    descricao: "Repasse Contrato de Gestão",
+    valor: "",
+  });
+  const [editRepasseId, setEditRepasseId] = useState<string | null>(null);
+
+  const [rubricaForm, setRubricaForm] = useState(vazioRubricaForm());
+  const [editRubricaId, setEditRubricaId] = useState<string | null>(null);
+
+  const [divergenciaForm, setDivergenciaForm] = useState({
+    eixo: "REPASSES",
+    valor_planilha_d: "0",
+    valor_planilha_k: "0",
     justificativa: "",
   });
+
   const [parecerForm, setParecerForm] = useState({
-    parecer_tipo: "ressalvas",
-    valor_retencao_recomendada: "",
+    parecer_tipo: "RESSALVAS",
+    valor_retencao_recomendada: "0",
     observacoes_variacao_anormal: "",
     texto_conclusao: "",
-    status: "fechado",
+    status: "em_revisao",
   });
 
-  function exigirResponsavel() {
-    if (!responsavel.trim()) {
-      setErro("Informe seu nome/responsável no topo da tela antes de salvar, editar ou excluir dados.");
-      return false;
-    }
-    setErro("");
-    return true;
-  }
-
-  async function carregarContratos(manterCompId?: string) {
-    const res = await fetch("/api/contratos");
-    const lista = await res.json();
-    if (Array.isArray(lista)) {
+  async function carregarContratos(preferCompId?: string) {
+    try {
+      const res = await fetch("/api/contratos", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Erro ao carregar contratos.");
+      const lista: ContratoItem[] = Array.isArray(json) ? json : [];
       setContratos(lista);
-      if (lista.length > 0 && !contratoSelecionadoNovaComp) {
-        setContratoSelecionadoNovaComp(lista[0].id);
+
+      if (!contratoNovaComp && lista.length > 0) {
+        setContratoNovaComp(lista[0].id);
       }
-      const alvoId = manterCompId || competenciaId;
-      if (!alvoId) {
-        const primeiraComp = lista.flatMap((c: any) => c.competencias || [])[0];
-        if (primeiraComp) setCompetenciaId(primeiraComp.id);
+
+      const todasComps = lista.flatMap((c) => c.competencias || []);
+      const alvo = preferCompId || competenciaId;
+      if (alvo && todasComps.some((cp) => cp.id === alvo)) {
+        setCompetenciaId(alvo);
+      } else if (todasComps.length > 0) {
+        setCompetenciaId(todasComps[0].id);
+      } else {
+        setCompetenciaId("");
+        setDados(null);
       }
+    } catch (err: any) {
+      setErroBanner(err.message || "Falha ao carregar contratos.");
     }
   }
 
@@ -126,1305 +186,1868 @@ export default function SisContPage() {
       setDados(null);
       return;
     }
-    const res = await fetch(`/api/competencia/${id}`);
-    const json = await res.json();
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/competencia/${id}`, { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Erro ao carregar competência.");
       setDados(json);
       if (json.competencia) {
         setParecerForm({
-          parecer_tipo: json.competencia.parecer_tipo || "ressalvas",
-          valor_retencao_recomendada: String(json.competencia.valor_retencao_recomendada || ""),
-          observacoes_variacao_anormal: json.competencia.observacoes_variacao_anormal || "",
+          parecer_tipo: json.competencia.parecer_tipo || "RESSALVAS",
+          valor_retencao_recomendada: String(
+            json.competencia.valor_retencao_recomendada ?? 0
+          ),
+          observacoes_variacao_anormal:
+            json.competencia.observacoes_variacao_anormal || "",
           texto_conclusao: json.competencia.texto_conclusao || "",
           status: json.competencia.status || "em_revisao",
         });
       }
+    } catch (err: any) {
+      setErroBanner(err.message || "Falha ao carregar competência.");
     }
   }
 
   useEffect(() => {
     carregarContratos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (competenciaId) carregarCompetencia(competenciaId);
+    if (competenciaId) {
+      carregarCompetencia(competenciaId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [competenciaId]);
 
-  const competenciasFiltradas = contratos
-    .filter((c: any) => filtroContratoId === "TODOS" || c.id === filtroContratoId)
-    .flatMap((c: any) =>
-      (c.competencias || []).map((comp: any) => ({
-        ...comp,
-        contrato_numero: c.numero_contrato,
-        os_razao_social: c.os_razao_social,
-      }))
-    );
+  const contratoParaNovaComp = useMemo(
+    () => contratos.find((c) => c.id === contratoNovaComp) || null,
+    [contratos, contratoNovaComp]
+  );
 
-  const unidadesDoContratoNovaComp =
-    contratos.find((c: any) => c.id === contratoSelecionadoNovaComp)?.unidades || [];
-
-  function aoTrocarFiltroContrato(novoFiltro: string) {
-    setFiltroContratoId(novoFiltro);
-    if (novoFiltro !== "TODOS") {
-      setContratoSelecionadoNovaComp(novoFiltro);
+  useEffect(() => {
+    if (!contratoParaNovaComp) return;
+    const unidades = contratoParaNovaComp.unidades || [];
+    if (unidades.length === 1 && unidades[0]?.id) {
+      setUnidadeNovaComp(unidades[0].id);
+    } else {
       setUnidadeNovaComp("CONSOLIDADO");
     }
-    const compsDoFiltro = contratos
-      .filter((c: any) => novoFiltro === "TODOS" || c.id === novoFiltro)
-      .flatMap((c: any) => c.competencias || []);
+  }, [contratoParaNovaComp]);
 
-    if (!compsDoFiltro.some((comp: any) => comp.id === competenciaId)) {
-      const primeira = compsDoFiltro[0];
-      setCompetenciaId(primeira ? primeira.id : "");
-      if (!primeira) setDados(null);
+  const competenciasFiltradas = useMemo(() => {
+    if (filtroContratoId === "TODOS") {
+      return contratos.flatMap((c) =>
+        (c.competencias || []).map((cp) => ({ ...cp, contrato: c }))
+      );
     }
+    const ct = contratos.find((c) => c.id === filtroContratoId);
+    if (!ct) return [];
+    return (ct.competencias || []).map((cp) => ({ ...cp, contrato: ct }));
+  }, [contratos, filtroContratoId]);
+
+  async function salvarContrato(e: React.FormEvent) {
+    e.preventDefault();
+    setErroBanner(null);
+    setAvisoBanner(null);
+
+    const resp = responsavel.trim();
+    if (!resp) {
+      setErroBanner("Informe o Responsável pelo lançamento/alteração no topo.");
+      return;
+    }
+
+    const payload = {
+      tipo: "contrato",
+      id: editContratoId || undefined,
+      numero_contrato: contratoForm.numero_contrato.trim(),
+      portaria_comissao: contratoForm.portaria_comissao.trim(),
+      teto_rateio_pct: Number(contratoForm.teto_rateio_pct || 3),
+      os_razao_social: contratoForm.os_razao_social.trim(),
+      os_cnpj: contratoForm.os_cnpj.trim(),
+      gestor_responsavel: contratoForm.gestor_responsavel.trim(),
+      unidades: contratoForm.unidades.filter((u) => u.nome_unidade.trim() !== ""),
+      responsavel: resp,
+    };
+
+    const res = await fetch("/api/contratos", {
+      method: editContratoId ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setErroBanner(json.error || "Erro ao salvar contrato.");
+      return;
+    }
+
+    setEditContratoId(null);
+    setContratoForm(vazioContratoForm());
+    setAvisoBanner("Contrato salvo com sucesso.");
+    await carregarContratos(json.id || competenciaId);
   }
 
-  async function criarContrato(e: React.FormEvent) {
-    e.preventDefault();
-    if (!exigirResponsavel()) return;
-    const unidadesValidas = novoContrato.unidades.filter((u) => u.nome_unidade.trim() !== "");
-    if (unidadesValidas.length === 0) {
-      return setErro("Adicione pelo menos uma unidade vinculada ao contrato.");
+  async function excluirContrato(id: string) {
+    setErroBanner(null);
+    setAvisoBanner(null);
+    const res = await fetch(
+      `/api/contratos?id=${encodeURIComponent(id)}&responsavel=${encodeURIComponent(
+        responsavel.trim() || "Operador"
+      )}`,
+      { method: "DELETE" }
+    );
+    const json = await res.json();
+    if (!res.ok) {
+      setErroBanner(json.error || "Não foi possível excluir o contrato.");
+      return;
     }
-    setMsg("");
+    setAvisoBanner("Contrato excluído.");
+    await carregarContratos();
+  }
+
+  async function criarCompetencia() {
+    setErroBanner(null);
+    setAvisoBanner(null);
+
+    const resp = responsavel.trim();
+    if (!resp) {
+      setErroBanner("Informe o Responsável pelo lançamento/alteração no topo.");
+      return;
+    }
+    if (!contratoNovaComp) {
+      setErroBanner("Selecione um contrato para criar a competência.");
+      return;
+    }
+
     const res = await fetch("/api/contratos", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tipo: "contrato", ...novoContrato, unidades: unidadesValidas }),
-    });
-    const data = await res.json();
-    if (!res.ok) return setErro(data.error || "Erro ao criar contrato");
-    setMsg(`Contrato cadastrado com ${unidadesValidas.length} unidade(s).`);
-    setNovoContrato({
-      numero_contrato: "",
-      portaria_comissao: "",
-      os_razao_social: "",
-      os_cnpj: "",
-      os_endereco: "",
-      os_site: "",
-      gestor_responsavel: "",
-      teto_rateio_pct: "3.00",
-      unidades: [{ nome_unidade: "", cnpj_cnes: "", endereco: "" }],
-    });
-    await carregarContratos(competenciaId);
-    if (data?.id) {
-      setContratoSelecionadoNovaComp(data.id);
-      setFiltroContratoId(data.id);
-      setUnidadeNovaComp("CONSOLIDADO");
-    }
-  }
-
-  async function salvarEdicaoContrato(e: React.FormEvent) {
-    e.preventDefault();
-    if (!exigirResponsavel() || !editandoContrato) return;
-    const unidadesValidas = (editandoContrato.unidades || []).filter(
-      (u: any) => u.nome_unidade && String(u.nome_unidade).trim() !== ""
-    );
-    if (unidadesValidas.length === 0) {
-      return setErro("O contrato precisa ter pelo menos uma unidade.");
-    }
-    setMsg("");
-    const res = await fetch(`/api/contratos/${editandoContrato.id}`, {
-      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        alvo: "contrato",
-        responsavel: responsavel.trim(),
-        ...editandoContrato,
-        unidades: unidadesValidas,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) return setErro(data.error || "Erro ao editar contrato");
-    setMsg("Contrato e unidades atualizados com sucesso.");
-    setEditandoContrato(null);
-    await carregarContratos(competenciaId);
-    if (competenciaId) await carregarCompetencia(competenciaId);
-  }
-
-  async function excluirContrato(id: string, numero: string) {
-    if (!exigirResponsavel()) return;
-    if (!confirm(`Deseja realmente excluir o Contrato ${numero} e todas as unidades/competências vinculadas?`)) return;
-    setMsg("");
-    const res = await fetch(`/api/contratos/${id}?alvo=contrato`, { method: "DELETE" });
-    const data = await res.json();
-    if (!res.ok) return setErro(data.error || "Erro ao excluir contrato");
-    setMsg("Contrato excluído.");
-    if (filtroContratoId === id) setFiltroContratoId("TODOS");
-    if (dados?.contrato?.id === id) {
-      setCompetenciaId("");
-      setDados(null);
-    }
-    await carregarContratos("");
-  }
-
-  async function criarCompetencia(e: React.FormEvent) {
-    e.preventDefault();
-    if (!exigirResponsavel()) return;
-    if (!contratoSelecionadoNovaComp) return setErro("Selecione um contrato.");
-    setMsg("");
-    const res = await fetch("/api/contratos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-     body: JSON.stringify({
         tipo: "competencia",
-        contrato_id: contratoSelecionadoNovaComp,
+        contrato_id: contratoNovaComp,
         unidade_id: unidadeNovaComp,
         ano: Number(anoComp),
         mes: Number(mesComp),
-        responsavel: responsavel.trim(),
+        responsavel: resp,
       }),
     });
-    const data = await res.json();
-    if (!res.ok) return setErro(data.error || "Erro ao criar competência");
-    setMsg("Competência criada com sucesso.");
-    await carregarContratos(data?.id);
-    if (data?.id) setCompetenciaId(data.id);
-  }
-
-  async function salvarEdicaoCompetencia(e: React.FormEvent) {
-    e.preventDefault();
-    if (!exigirResponsavel() || !editandoComp) return;
-    setMsg("");
-    const res = await fetch(`/api/contratos/${editandoComp.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ alvo: "competencia", responsavel: responsavel.trim(), ...editandoComp }),
-    });
-    const data = await res.json();
-    if (!res.ok) return setErro(data.error || "Erro ao editar competência");
-    setMsg("Competência atualizada.");
-    setEditandoComp(null);
-    await carregarContratos(competenciaId);
-    await carregarCompetencia(competenciaId);
-  }
-
-  async function excluirCompetencia(id: string) {
-    if (!exigirResponsavel()) return;
-    if (!confirm("Deseja realmente excluir esta competência e todos os lançamentos dela?")) return;
-    setMsg("");
-    const res = await fetch(`/api/contratos/${id}?alvo=competencia`, { method: "DELETE" });
-    const data = await res.json();
-    if (!res.ok) return setErro(data.error || "Erro ao excluir competência");
-    setMsg("Competência excluída.");
-    if (competenciaId === id) {
-      setCompetenciaId("");
-      setDados(null);
+    const json = await res.json();
+    if (!res.ok) {
+      setErroBanner(json.error || "Erro ao criar competência.");
+      return;
     }
-    await carregarContratos("");
+    setAvisoBanner("Competência criada com clonagem de rubricas e saldos.");
+    await carregarContratos(json.id);
   }
 
-  async function acaoCompetencia(payload: any, sucessoMsg = "Registro salvo.") {
-    if (!exigirResponsavel()) return;
-    setMsg("");
+  async function excluirCompetenciaAtual() {
+    if (!competenciaId) return;
+    setErroBanner(null);
+    setAvisoBanner(null);
+    const res = await fetch(
+      `/api/competencia/${encodeURIComponent(
+        competenciaId
+      )}?responsavel=${encodeURIComponent(responsavel.trim() || "Operador")}`,
+      { method: "DELETE" }
+    );
+    const json = await res.json();
+    if (!res.ok) {
+      setErroBanner(json.error || "Erro ao excluir competência.");
+      return;
+    }
+    setAvisoBanner("Competência excluída.");
+    setDados(null);
+    await carregarContratos();
+  }
+
+  async function acaoCompetencia(payload: Record<string, any>, msgSucesso: string) {
+    if (!competenciaId) {
+      setErroBanner("Selecione uma competência antes de lançar.");
+      return;
+    }
+    const resp = responsavel.trim();
+    if (!resp) {
+      setErroBanner("Informe o Responsável pelo lançamento/alteração no topo.");
+      return;
+    }
+    setErroBanner(null);
+    setAvisoBanner(null);
+
     const res = await fetch(`/api/competencia/${competenciaId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, responsavel: responsavel.trim() }),
+      body: JSON.stringify({ ...payload, responsavel: resp }),
     });
-    const data = await res.json();
-    if (!res.ok) return setErro(data.error || "Erro ao salvar");
-    setMsg(sucessoMsg);
+    const json = await res.json();
+    if (!res.ok) {
+      setErroBanner(json.error || "Erro na operação.");
+      return;
+    }
+    setAvisoBanner(msgSucesso);
     await carregarCompetencia(competenciaId);
   }
 
-  const alertasAtivos = (dados?.lancamentos || []).filter(
-    (l: any) => l.tipo_alerta && l.tipo_alerta !== "OK"
-  );
+  async function handleBaixarDocx() {
+    if (!dados) return;
+    setBaixandoDocx(true);
+    setErroBanner(null);
+    try {
+      await gerarRelatorioDocx(dados);
+    } catch (err: any) {
+      setErroBanner(err.message || "Falha ao gerar relatório .docx.");
+    } finally {
+      setBaixandoDocx(false);
+    }
+  }
 
-  const possivelDuplicidadeAntesSalvar =
-    !editLancId &&
-    lancForm.favorecido_informado &&
-    lancForm.valor_despesa &&
-    (dados?.lancamentos || []).some(
-      (l: any) =>
-        String(l.favorecido_padronizado || l.favorecido_informado).toUpperCase().trim() ===
-          lancForm.favorecido_informado.toUpperCase().trim() &&
-        Number(l.valor_despesa) === Number(lancForm.valor_despesa) &&
-        ((lancForm.numero_documento && l.numero_documento === lancForm.numero_documento) ||
-          (lancForm.data_pagamento && String(l.data_pagamento).slice(0, 10) === lancForm.data_pagamento))
-    );
+  const repasses: any[] = dados?.repasses || [];
+  const contas: any[] = dados?.contas || [];
+  const rubricas: any[] = dados?.rubricas || [];
+  const lancamentos: any[] = dados?.lancamentos || [];
+  const divergencias: any[] = dados?.divergencias || [];
+  const logs: any[] = dados?.logs || [];
+
+  const totalRepasses = repasses.reduce((acc, r) => acc + Number(r.valor || 0), 0);
+  const totalRubricasExec = rubricas.reduce(
+    (acc, r) => acc + Number(r.valor_executado || 0),
+    0
+  );
+  const totalLancadoFluxo = lancamentos.reduce(
+    (acc, l) => acc + Number(l.valor_despesa || 0),
+    0
+  );
+  const totalMultasGlosa = lancamentos.reduce((acc, l) => {
+    const multa = Number(l.valor_multa_juros || 0);
+    const glosa = Number(l.valor_glosa ?? multa);
+    return acc + (l.status_revisao === "glosado" ? Math.max(glosa, multa) : multa);
+  }, 0);
+  const alertasCount = lancamentos.filter(
+    (l) => Boolean(l.tipo_alerta) || Number(l.valor_multa_juros || 0) > 0
+  ).length;
+  const divergenciaRubricaFluxo = totalRubricasExec - totalLancadoFluxo;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 md:p-6">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* CABEÇALHO E IDENTIFICAÇÃO DO OPERADOR */}
-        <header className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <main className="min-h-screen bg-slate-50 text-slate-900 p-4 md:p-6 space-y-5">
+      {/* Cabeçalho */}
+      <header className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">SIS-CONT</h1>
+          <p className="text-xs text-slate-500">
+            Auditoria e Prestação de Contas de Contratos de Gestão — Alimentação Própria, Conciliação e Trilha de Auditoria
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">SIS-CONT</h1>
-            <p className="text-sm text-slate-600">
-              Auditoria e Prestação de Contas de Contratos de Gestão — Alimentação Própria, Conciliação e Trilha de Auditoria
-            </p>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              Responsável pelo lançamento/alteração *
+            </label>
+            <input
+              value={responsavel}
+              onChange={(e) => setResponsavel(e.target.value)}
+              className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm w-52"
+            />
           </div>
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Responsável pelo lançamento/alteração *
-              </label>
+          <button
+            type="button"
+            disabled={!dados || baixandoDocx}
+            onClick={handleBaixarDocx}
+            className="bg-slate-900 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg"
+          >
+            {baixandoDocx ? "Gerando..." : "Baixar Relatório (.docx)"}
+          </button>
+        </div>
+      </header>
+
+      {/* Banners */}
+      {erroBanner && (
+        <div className="bg-red-50 border border-red-300 text-red-800 px-4 py-3 rounded-xl text-sm flex items-center justify-between gap-4">
+          <span>{erroBanner}</span>
+          <button
+            type="button"
+            onClick={() => setErroBanner(null)}
+            className="text-xs underline font-medium"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+      {avisoBanner && (
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 px-4 py-3 rounded-xl text-sm flex items-center justify-between gap-4">
+          <span>{avisoBanner}</span>
+          <button
+            type="button"
+            onClick={() => setAvisoBanner(null)}
+            className="text-xs underline font-medium"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {/* Grade Superior: Filtro/Competência + Cadastro de Contrato */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Coluna Esquerda */}
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+          <h2 className="font-bold text-sm text-slate-800">
+            Filtrar e Selecionar Competência
+          </h2>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              1. Filtrar por Contrato de Gestão
+            </label>
+            <select
+              value={filtroContratoId}
+              onChange={(e) => setFiltroContratoId(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="TODOS">Todos os Contratos ({contratos.length})</option>
+              {contratos.map((c) => (
+                <option key={c.id} value={c.id}>
+                  Contrato {c.numero_contrato} — {c.os_razao_social}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              2. Competência em Análise ({competenciasFiltradas.length} disponível(is))
+            </label>
+            <div className="flex gap-2">
+              <select
+                value={competenciaId}
+                onChange={(e) => setCompetenciaId(e.target.value)}
+                className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              >
+                <option value="">Selecione uma competência...</option>
+                {competenciasFiltradas.map((cp) => (
+                  <option key={cp.id} value={cp.id}>
+                    {String(cp.mes).padStart(2, "0")}/{cp.ano} —{" "}
+                    {cp.unidade_nome || "CONSOLIDADO"}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!competenciaId}
+                onClick={excluirCompetenciaAtual}
+                className="bg-red-600 disabled:opacity-40 text-white text-xs font-semibold px-3 rounded-lg"
+              >
+                Excluir
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            <h3 className="font-bold text-sm text-slate-800">
+              Nova Competência Mensal
+            </h3>
+
+            <select
+              value={contratoNovaComp}
+              onChange={(e) => setContratoNovaComp(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            >
+              {contratos.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.numero_contrato} — {c.os_razao_social}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={unidadeNovaComp}
+              onChange={(e) => setUnidadeNovaComp(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="CONSOLIDADO">
+                Escopo: Contrato Consolidado (Todas as Unidades)
+              </option>
+              {(contratoParaNovaComp?.unidades || []).map((u, idx) => (
+                <option key={u.id || idx} value={u.id || ""}>
+                  Unidade: {u.nome_unidade}
+                </option>
+              ))}
+            </select>
+
+            <div className="grid grid-cols-12 gap-2">
+              <select
+                value={mesComp}
+                onChange={(e) => setMesComp(e.target.value)}
+                className="col-span-6 border border-slate-300 rounded-lg px-2 py-2 text-sm"
+              >
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                  <option key={m} value={String(m)}>
+                    Mês {String(m).padStart(2, "0")}
+                  </option>
+                ))}
+              </select>
               <input
-                type="text"
-                placeholder="Ex.: Maria Silva (Auditora)"
-                value={responsavel}
-                onChange={(e) => setResponsavel(e.target.value)}
-                className="border border-slate-300 rounded-lg px-3 py-2 text-sm w-64 bg-amber-50/40"
+                type="number"
+                value={anoComp}
+                onChange={(e) => setAnoComp(e.target.value)}
+                className="col-span-3 border border-slate-300 rounded-lg px-2 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={criarCompetencia}
+                className="col-span-3 bg-blue-600 text-white text-xs font-semibold rounded-lg"
+              >
+                + Criar
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Coluna Direita: Contrato */}
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold text-sm text-slate-800">
+              {editContratoId
+                ? "Editar Contrato de Gestão"
+                : "Cadastrar Novo Contrato de Gestão"}
+            </h2>
+            {editContratoId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditContratoId(null);
+                  setContratoForm(vazioContratoForm());
+                }}
+                className="text-xs underline text-slate-600"
+              >
+                Cancelar edição
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={salvarContrato} className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <input
+                required
+                placeholder="Nº do Contrato *"
+                value={contratoForm.numero_contrato}
+                onChange={(e) =>
+                  setContratoForm({ ...contratoForm, numero_contrato: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+              <input
+                placeholder="Portaria da Comissão"
+                value={contratoForm.portaria_comissao}
+                onChange={(e) =>
+                  setContratoForm({ ...contratoForm, portaria_comissao: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Teto Rateio (%)"
+                value={contratoForm.teto_rateio_pct}
+                onChange={(e) =>
+                  setContratoForm({ ...contratoForm, teto_rateio_pct: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
               />
             </div>
-            {dados && (
-              <button
-                onClick={() => exportarRelatorioDocx(dados)}
-                className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-4 py-2.5 rounded-lg self-end"
-              >
-                Baixar Relatório (.docx)
-              </button>
-            )}
-          </div>
-        </header>
 
-        {erro && (
-          <div className="bg-red-50 border border-red-300 text-red-800 px-4 py-3 rounded-lg text-sm flex justify-between items-center">
-            <span>{erro}</span>
-            <button onClick={() => setErro("")} className="text-xs underline ml-4">Fechar</button>
-          </div>
-        )}
-        {msg && (
-          <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 px-4 py-3 rounded-lg text-sm flex justify-between items-center">
-            <span>{msg}</span>
-            <button onClick={() => setMsg("")} className="text-xs underline ml-4">Fechar</button>
-          </div>
-        )}
-
-        {/* FILTRO POR CONTRATO, SELETOR DE COMPETÊNCIA E CADASTRO DE CONTRATO */}
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
-            <h2 className="font-semibold text-sm text-slate-800">Filtrar e Selecionar Competência</h2>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                1. Filtrar por Contrato de Gestão
-              </label>
-              <select
-                value={filtroContratoId}
-                onChange={(e) => aoTrocarFiltroContrato(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50"
-              >
-                <option value="TODOS">Todos os Contratos ({contratos.length})</option>
-                {contratos.map((c: any) => (
-                  <option key={c.id} value={c.id}>
-                    Contrato {c.numero_contrato} — {c.os_razao_social}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <input
+                required
+                placeholder="Razão Social da OS *"
+                value={contratoForm.os_razao_social}
+                onChange={(e) =>
+                  setContratoForm({ ...contratoForm, os_razao_social: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+              <input
+                required
+                placeholder="CNPJ da OS *"
+                value={contratoForm.os_cnpj}
+                onChange={(e) =>
+                  setContratoForm({ ...contratoForm, os_cnpj: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                2. Competência em Análise ({competenciasFiltradas.length} disponível(is))
-              </label>
-              <div className="flex gap-1.5">
-                <select
-                  value={competenciaId}
-                  onChange={(e) => setCompetenciaId(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="">Selecione uma competência...</option>
-                  {competenciasFiltradas.map((comp: any) => (
-                    <option key={comp.id} value={comp.id}>
-                      {String(comp.mes).padStart(2, "0")}/{comp.ano} — {comp.unidade_nome || "Consolidado"} ({comp.contrato_numero})
-                    </option>
-                  ))}
-                </select>
-                {dados?.competencia && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditandoComp({
-                          ...dados.competencia,
-                          unidade_id: dados.competencia.unidade_id || "CONSOLIDADO",
-                        })
-                      }
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-xs font-medium"
-                    >
-                      Editar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => excluirCompetencia(dados.competencia.id)}
-                      className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
-                    >
-                      Excluir
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
+            <input
+              placeholder="Gestor Responsável"
+              value={contratoForm.gestor_responsavel}
+              onChange={(e) =>
+                setContratoForm({ ...contratoForm, gestor_responsavel: e.target.value })
+              }
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
 
-            <form onSubmit={criarCompetencia} className="pt-2 border-t border-slate-100 space-y-2">
-              <p className="text-xs font-semibold text-slate-600">Nova Competência Mensal</p>
-              <select
-                value={contratoSelecionadoNovaComp}
-                onChange={(e) => {
-                  setContratoSelecionadoNovaComp(e.target.value);
-                  setUnidadeNovaComp("CONSOLIDADO");
-                }}
-                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-              >
-                {contratos.map((c: any) => (
-                  <option key={c.id} value={c.id}>
-                    {c.numero_contrato} — {c.os_razao_social}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={unidadeNovaComp}
-                onChange={(e) => setUnidadeNovaComp(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50"
-              >
-                <option value="CONSOLIDADO">Escopo: Contrato Consolidado (Todas as Unidades)</option>
-                {unidadesDoContratoNovaComp.map((u: any) => (
-                  <option key={u.id} value={u.id}>
-                    Unidade: {u.nome_unidade}
-                  </option>
-                ))}
-              </select>
-
-              <div className="flex gap-2">
-                <select value={mesComp} onChange={(e) => setMesComp(e.target.value)} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm flex-1">
-                  {[1,2,3,4,5,6,7,8,9,10,11,12].map((m) => (
-                    <option key={m} value={m}>Mês {String(m).padStart(2, "0")}</option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  value={anoComp}
-                  onChange={(e) => setAnoComp(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm w-24"
-                />
-                <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">
-                  + Criar
-                </button>
-              </div>
-            </form>
-          </div>
-
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-4">
-            <form onSubmit={criarContrato} className="space-y-3">
-              <h2 className="font-semibold text-sm text-slate-800">Cadastrar Novo Contrato de Gestão</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <input placeholder="Nº do Contrato *" required value={novoContrato.numero_contrato} onChange={(e) => setNovoContrato({ ...novoContrato, numero_contrato: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                <input placeholder="Portaria da Comissão" value={novoContrato.portaria_comissao} onChange={(e) => setNovoContrato({ ...novoContrato, portaria_comissao: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                <input placeholder="Teto Rateio (%)" value={novoContrato.teto_rateio_pct} onChange={(e) => setNovoContrato({ ...novoContrato, teto_rateio_pct: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                <input placeholder="Razão Social da OS *" required value={novoContrato.os_razao_social} onChange={(e) => setNovoContrato({ ...novoContrato, os_razao_social: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
-                <input placeholder="CNPJ da OS *" required value={novoContrato.os_cnpj} onChange={(e) => setNovoContrato({ ...novoContrato, os_cnpj: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                <input placeholder="Gestor Responsável" value={novoContrato.gestor_responsavel} onChange={(e) => setNovoContrato({ ...novoContrato, gestor_responsavel: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-3" />
-              </div>
-
-              {/* LISTA DINÂMICA DE UNIDADES DO CONTRATO */}
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">
-                    Unidades Geridas pelo Contrato ({novoContrato.unidades.length}) *
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setNovoContrato({
-                        ...novoContrato,
-                        unidades: [...novoContrato.unidades, { nome_unidade: "", cnpj_cnes: "", endereco: "" }],
-                      })
-                    }
-                    className="text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold px-2.5 py-1 rounded"
-                  >
-                    + Adicionar Unidade
-                  </button>
-                </div>
-
-                {novoContrato.unidades.map((u, idx) => (
-                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    <input
-                      required
-                      placeholder={`Nome da Unidade ${idx + 1} * (ex.: UPA Bacaxá)`}
-                      value={u.nome_unidade}
-                      onChange={(e) => {
-                        const copia = [...novoContrato.unidades];
-                        copia[idx].nome_unidade = e.target.value;
-                        setNovoContrato({ ...novoContrato, unidades: copia });
-                      }}
-                      className="sm:col-span-5 border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                    <input
-                      placeholder="CNPJ / CNES"
-                      value={u.cnpj_cnes}
-                      onChange={(e) => {
-                        const copia = [...novoContrato.unidades];
-                        copia[idx].cnpj_cnes = e.target.value;
-                        setNovoContrato({ ...novoContrato, unidades: copia });
-                      }}
-                      className="sm:col-span-3 border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                    <input
-                      placeholder="Endereço / Bairro"
-                      value={u.endereco}
-                      onChange={(e) => {
-                        const copia = [...novoContrato.unidades];
-                        copia[idx].endereco = e.target.value;
-                        setNovoContrato({ ...novoContrato, unidades: copia });
-                      }}
-                      className="sm:col-span-3 border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                    <div className="sm:col-span-1 text-right">
-                      {novoContrato.unidades.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setNovoContrato({
-                              ...novoContrato,
-                              unidades: novoContrato.unidades.filter((_, i) => i !== idx),
-                            })
-                          }
-                          className="text-xs text-red-600 hover:underline font-medium"
-                        >
-                          Remover
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <button type="submit" className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg">
-                Salvar Contrato
-              </button>
-            </form>
-
-            {contratos.length > 0 && (
-              <div className="pt-3 border-t border-slate-100">
-                <p className="text-xs font-semibold text-slate-600 mb-2">Contratos Cadastrados (Editar / Excluir)</p>
-                <div className="flex flex-wrap gap-2">
-                  {contratos.map((c: any) => (
-                    <div key={c.id} className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs">
-                      <span className="font-medium">{c.numero_contrato}</span>
-                      <span className="text-slate-500">({(c.unidades || []).length} unid.)</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditandoContrato({
-                            ...c,
-                            unidades:
-                              (c.unidades || []).length > 0
-                                ? c.unidades.map((u: any) => ({ ...u }))
-                                : [{ nome_unidade: c.unidade_nome || "", cnpj_cnes: c.unidade_cnpj || "", endereco: c.unidade_endereco || "" }],
-                          })
-                        }
-                        className="text-blue-700 hover:underline font-medium ml-1"
-                      >
-                        Editar
-                      </button>
-                      <button type="button" onClick={() => excluirContrato(c.id, c.numero_contrato)} className="text-red-700 hover:underline font-medium">
-                        Excluir
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* CAIXA DE EDIÇÃO DE CONTRATO COM MÚLTIPLAS UNIDADES */}
-        {editandoContrato && (
-          <form onSubmit={salvarEdicaoContrato} className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 space-y-3">
-            <div className="flex justify-between items-center">
-              <h3 className="font-bold text-sm text-blue-950">Editando Contrato {editandoContrato.numero_contrato}</h3>
-              <button type="button" onClick={() => setEditandoContrato(null)} className="text-xs text-slate-600 underline">Cancelar</button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <input required value={editandoContrato.numero_contrato || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, numero_contrato: e.target.value })} placeholder="Nº do Contrato *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
-              <input value={editandoContrato.portaria_comissao || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, portaria_comissao: e.target.value })} placeholder="Portaria" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
-              <input value={editandoContrato.teto_rateio_pct ?? 3} onChange={(e) => setEditandoContrato({ ...editandoContrato, teto_rateio_pct: e.target.value })} placeholder="Teto Rateio (%)" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
-              <input required value={editandoContrato.os_razao_social || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, os_razao_social: e.target.value })} placeholder="Razão Social da OS *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
-              <input required value={editandoContrato.os_cnpj || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, os_cnpj: e.target.value })} placeholder="CNPJ da OS *" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm" />
-              <input value={editandoContrato.gestor_responsavel || ""} onChange={(e) => setEditandoContrato({ ...editandoContrato, gestor_responsavel: e.target.value })} placeholder="Gestor Responsável" className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm sm:col-span-3" />
-            </div>
-
-            <div className="bg-white border border-blue-200 rounded-lg p-3 space-y-2">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">Unidades do Contrato ({(editandoContrato.unidades || []).length})</span>
+                <span className="text-xs font-semibold text-slate-700">
+                  Unidades Geridas pelo Contrato ({contratoForm.unidades.length}) *
+                </span>
                 <button
                   type="button"
                   onClick={() =>
-                    setEditandoContrato({
-                      ...editandoContrato,
-                      unidades: [...(editandoContrato.unidades || []), { nome_unidade: "", cnpj_cnes: "", endereco: "" }],
+                    setContratoForm({
+                      ...contratoForm,
+                      unidades: [...contratoForm.unidades, vazioUnidade()],
                     })
                   }
-                  className="text-xs bg-blue-600 text-white font-semibold px-2.5 py-1 rounded"
+                  className="bg-blue-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
                 >
                   + Adicionar Unidade
                 </button>
               </div>
-              {(editandoContrato.unidades || []).map((u: any, idx: number) => (
-                <div key={u.id || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <input
-                    required
-                    placeholder="Nome da Unidade *"
-                    value={u.nome_unidade || ""}
-                    onChange={(e) => {
-                      const copia = [...editandoContrato.unidades];
-                      copia[idx] = { ...copia[idx], nome_unidade: e.target.value };
-                      setEditandoContrato({ ...editandoContrato, unidades: copia });
-                    }}
-                    className="sm:col-span-5 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                  />
-                  <input
-                    placeholder="CNPJ / CNES"
-                    value={u.cnpj_cnes || ""}
-                    onChange={(e) => {
-                      const copia = [...editandoContrato.unidades];
-                      copia[idx] = { ...copia[idx], cnpj_cnes: e.target.value };
-                      setEditandoContrato({ ...editandoContrato, unidades: copia });
-                    }}
-                    className="sm:col-span-3 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                  />
-                  <input
-                    placeholder="Endereço / Bairro"
-                    value={u.endereco || ""}
-                    onChange={(e) => {
-                      const copia = [...editandoContrato.unidades];
-                      copia[idx] = { ...copia[idx], endereco: e.target.value };
-                      setEditandoContrato({ ...editandoContrato, unidades: copia });
-                    }}
-                    className="sm:col-span-3 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                  />
-                  <div className="sm:col-span-1 text-right">
-                    {(editandoContrato.unidades || []).length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditandoContrato({
-                            ...editandoContrato,
-                            unidades: editandoContrato.unidades.filter((_: any, i: number) => i !== idx),
-                          })
-                        }
-                        className="text-xs text-red-600 hover:underline font-medium"
-                      >
-                        Remover
-                      </button>
-                    )}
+
+              <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                {contratoForm.unidades.map((u, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      required={idx === 0}
+                      placeholder={`Nome da Unidade ${idx + 1} *`}
+                      value={u.nome_unidade}
+                      onChange={(e) => {
+                        const next = [...contratoForm.unidades];
+                        next[idx] = { ...next[idx], nome_unidade: e.target.value };
+                        setContratoForm({ ...contratoForm, unidades: next });
+                      }}
+                      className="col-span-5 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                    />
+                    <input
+                      placeholder="CNPJ / CNES"
+                      value={u.cnpj_cnes || ""}
+                      onChange={(e) => {
+                        const next = [...contratoForm.unidades];
+                        next[idx] = { ...next[idx], cnpj_cnes: e.target.value };
+                        setContratoForm({ ...contratoForm, unidades: next });
+                      }}
+                      className="col-span-3 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                    />
+                    <input
+                      placeholder="Endereço / Bairro"
+                      value={u.endereco || ""}
+                      onChange={(e) => {
+                        const next = [...contratoForm.unidades];
+                        next[idx] = { ...next[idx], endereco: e.target.value };
+                        setContratoForm({ ...contratoForm, unidades: next });
+                      }}
+                      className="col-span-3 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                    />
+                    <button
+                      type="button"
+                      disabled={contratoForm.unidades.length === 1}
+                      onClick={() =>
+                        setContratoForm({
+                          ...contratoForm,
+                          unidades: contratoForm.unidades.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="col-span-1 text-xs text-red-600 disabled:opacity-30 font-medium"
+                    >
+                      Remover
+                    </button>
                   </div>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg"
+            >
+              {editContratoId ? "Salvar Alterações do Contrato" : "Salvar Contrato"}
+            </button>
+          </form>
+
+          {/* Contratos cadastrados */}
+          <div className="pt-3 border-t border-slate-200 space-y-2">
+            <div className="text-xs font-semibold text-slate-600">
+              Contratos Cadastrados (Editar / Excluir)
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {contratos.map((c) => (
+                <div
+                  key={c.id}
+                  className="inline-flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-xs"
+                >
+                  <span className="font-semibold">
+                    {c.numero_contrato} - {c.os_razao_social}
+                  </span>
+                  <span className="text-slate-500">
+                    ({(c.unidades || []).length} unid.)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditContratoId(c.id);
+                      setContratoForm({
+                        numero_contrato: c.numero_contrato || "",
+                        portaria_comissao: c.portaria_comissao || "",
+                        teto_rateio_pct: String(c.teto_rateio_pct ?? 3),
+                        os_razao_social: c.os_razao_social || "",
+                        os_cnpj: c.os_cnpj || "",
+                        gestor_responsavel: c.gestor_responsavel || "",
+                        unidades:
+                          c.unidades && c.unidades.length > 0
+                            ? c.unidades.map((u) => ({
+                                id: u.id,
+                                nome_unidade: u.nome_unidade || "",
+                                cnpj_cnes: u.cnpj_cnes || "",
+                                endereco: u.endereco || "",
+                              }))
+                            : [vazioUnidade()],
+                      });
+                    }}
+                    className="text-blue-700 underline font-medium"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => excluirContrato(c.id)}
+                    className="text-red-600 underline font-medium"
+                  >
+                    Excluir
+                  </button>
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      </section>
 
-            <button type="submit" className="bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-lg">Salvar Alterações do Contrato</button>
-          </form>
-        )}
+      {/* Contexto da Competência */}
+      {dados?.competencia && (
+        <section className="bg-white border border-slate-200 rounded-xl px-5 py-3 shadow-sm text-xs flex flex-wrap gap-x-6 gap-y-1">
+          <div>
+            <span className="font-semibold">Contrato:</span>{" "}
+            {dados.contrato?.numero_contrato} ({dados.contrato?.os_razao_social})
+          </div>
+          <div>
+            <span className="font-semibold">Escopo da Competência:</span>{" "}
+            {dados.competencia?.unidade_especifica_nome || "CONSOLIDADO"}
+          </div>
+          <div className="w-full text-slate-600">
+            <span className="font-semibold">Unidades do Contrato ({(dados.unidadesContrato || []).length}):</span>{" "}
+            {(dados.unidadesContrato || [])
+              .map((u: any) => u.nome_unidade)
+              .join(" | ") || dados.contrato?.unidade_nome}
+          </div>
+        </section>
+      )}
 
-        {/* CAIXA DE EDIÇÃO DE COMPETÊNCIA */}
-        {editandoComp && (
-          <form onSubmit={salvarEdicaoCompetencia} className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 flex flex-wrap items-end gap-3">
+      {/* Cards de Resumo */}
+      <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="text-xs text-slate-500">Repasses do Mês</div>
+          <div className="text-lg font-bold mt-1">{fmtMoeda(totalRepasses)}</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="text-xs text-slate-500">Executado (Rubricas)</div>
+          <div className="text-lg font-bold mt-1">{fmtMoeda(totalRubricasExec)}</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="text-xs text-slate-500">Lançado (Fluxo de Caixa)</div>
+          <div className="text-lg font-bold mt-1">{fmtMoeda(totalLancadoFluxo)}</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="text-xs text-slate-500">Divergência (Rubrica - Fluxo)</div>
+          <div
+            className={`text-lg font-bold mt-1 ${
+              Math.abs(divergenciaRubricaFluxo) > 0.01
+                ? "text-amber-700"
+                : "text-emerald-700"
+            }`}
+          >
+            {fmtMoeda(divergenciaRubricaFluxo)}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="text-xs text-slate-500">Alertas Ativos / Glosas</div>
+          <div className="text-sm font-bold text-red-700 mt-1">
+            {alertasCount} alertas • {fmtMoeda(totalMultasGlosa)}
+          </div>
+        </div>
+      </section>
+
+      {/* Navegação de Abas */}
+      <nav className="flex flex-wrap gap-2">
+        {[
+          { id: "lancamentos", label: `Lançamentos e Alertas (${lancamentos.length})` },
+          { id: "contas", label: `Contas e Repasses (${contas.length + repasses.length})` },
+          { id: "rubricas", label: `Rubricas Previsto x Executado (${rubricas.length})` },
+          { id: "divergencias", label: "Quadro de Divergências e Parecer" },
+          { id: "auditoria", label: `Trilha de Auditoria (${logs.length})` },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setAba(t.id as any)}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold border ${
+              aba === t.id
+                ? "bg-blue-600 text-white border-blue-600"
+                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* ABA 1: LANÇAMENTOS E ALERTAS */}
+      {aba === "lancamentos" && (
+        <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-base">
+              {editLancId
+                ? "Editando Lançamento de Despesa"
+                : "Novo Lançamento de Despesa (Alimentação Própria)"}
+            </h3>
+            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-red-50 text-red-700 border border-red-200">
+              Juros/Multa vedados → glosa automática
+            </span>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const principal = Number(lancamentoForm.valor_principal || 0);
+              const multa = Number(lancamentoForm.valor_multa_juros || 0);
+              const total =
+                lancamentoForm.valor_total_pago !== ""
+                  ? Number(lancamentoForm.valor_total_pago)
+                  : principal + multa;
+
+              acaoCompetencia(
+                {
+                  acao: editLancId ? "edit_lancamento" : "add_lancamento",
+                  item_id: editLancId,
+                  ...lancamentoForm,
+                  valor_principal: principal,
+                  valor_multa_juros: multa,
+                  valor_total_pago: total,
+                  valor_despesa: total,
+                },
+                multa > 0
+                  ? `Lançamento salvo com glosa automática de ${fmtMoeda(multa)} (juros/multa).`
+                  : "Lançamento salvo."
+              ).then(() => {
+                setEditLancId(null);
+                setLancamentoForm(vazioLancamentoForm());
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-4 gap-3"
+          >
             <div>
-              <label className="block text-xs font-medium mb-1">Unidade / Escopo</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Data Pagamento *
+              </label>
+              <input
+                type="date"
+                required
+                value={lancamentoForm.data_pagamento}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    data_pagamento: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Tipo Documento
+              </label>
               <select
-                value={editandoComp.unidade_id || "CONSOLIDADO"}
-                onChange={(e) => setEditandoComp({ ...editandoComp, unidade_id: e.target.value })}
-                className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm"
+                value={lancamentoForm.tipo_documento}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    tipo_documento: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
               >
-                <option value="CONSOLIDADO">Contrato Consolidado (Todas as Unidades)</option>
-                {(dados?.unidadesContrato || []).map((u: any) => (
-                  <option key={u.id} value={u.id}>
-                    {u.nome_unidade}
+                {["NF", "RECIBO", "FOLHA", "GUIA", "OUTROS"].map((t) => (
+                  <option key={t} value={t}>
+                    {t}
                   </option>
                 ))}
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Mês</label>
-              <select value={editandoComp.mes} onChange={(e) => setEditandoComp({ ...editandoComp, mes: Number(e.target.value) })} className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm">
-                {[1,2,3,4,5,6,7,8,9,10,11,12].map((m) => <option key={m} value={m}>Mês {String(m).padStart(2, "0")}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Ano</label>
-              <input type="number" value={editandoComp.ano} onChange={(e) => setEditandoComp({ ...editandoComp, ano: Number(e.target.value) })} className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm w-24" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Status</label>
-              <select value={editandoComp.status || "em_revisao"} onChange={(e) => setEditandoComp({ ...editandoComp, status: e.target.value })} className="border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-sm">
-                <option value="em_revisao">em_revisao</option>
-                <option value="fechado">fechado</option>
-              </select>
-            </div>
-            <button type="submit" className="bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-lg">Salvar Competência</button>
-            <button type="button" onClick={() => setEditandoComp(null)} className="text-xs text-slate-600 underline py-2">Cancelar</button>
-          </form>
-        )}
 
-        {/* PAINEL DA COMPETÊNCIA ATIVA */}
-        {dados && (
-          <>
-            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 text-xs text-slate-700 flex flex-wrap gap-x-6 gap-y-1">
-              <span><strong>Contrato:</strong> {dados.contrato?.numero_contrato} ({dados.contrato?.os_razao_social})</span>
-              <span>
-                <strong>Escopo da Competência:</strong>{" "}
-                {dados.competencia?.unidade_especifica_nome || "Contrato Consolidado (Todas as Unidades)"}
-              </span>
-              <span>
-                <strong>Unidades do Contrato ({(dados.unidadesContrato || []).length}):</strong>{" "}
-                {(dados.unidadesContrato || []).map((u: any) => u.nome_unidade).join(" • ") || dados.contrato?.unidade_nome}
-              </span>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Nº Documento
+              </label>
+              <input
+                placeholder="Ex.: 1245"
+                value={lancamentoForm.numero_documento}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    numero_documento: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
             </div>
 
-            <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Repasses do Mês</p>
-                <p className="text-lg font-bold text-slate-900">{fmtMoeda(dados.conciliacao?.total_repasses)}</p>
-              </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Executado (Rubricas)</p>
-                <p className="text-lg font-bold text-slate-900">{fmtMoeda(dados.conciliacao?.total_executado_rubricas_d)}</p>
-              </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Lançado (Fluxo de Caixa)</p>
-                <p className="text-lg font-bold text-slate-900">{fmtMoeda(dados.conciliacao?.total_saidas_fluxo_k)}</p>
-              </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Divergência (Rubrica - Fluxo)</p>
-                <p className={`text-lg font-bold ${Number(dados.conciliacao?.divergencia_d_menos_k || 0) !== 0 ? "text-amber-700" : "text-emerald-700"}`}>
-                  {fmtMoeda(dados.conciliacao?.divergencia_d_menos_k)}
-                </p>
-              </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Alertas Ativos / Multas</p>
-                <p className="text-lg font-bold text-red-700">
-                  {alertasAtivos.length} alertas • {fmtMoeda(dados.conciliacao?.total_multas_juros_detectados)}
-                </p>
-              </div>
-            </section>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Valor Principal (R$) *
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                placeholder="0.00"
+                value={lancamentoForm.valor_principal}
+                onChange={(e) => {
+                  const p = e.target.value;
+                  const m = Number(lancamentoForm.valor_multa_juros || 0);
+                  const soma = (Number(p || 0) + m).toFixed(2);
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    valor_principal: p,
+                    valor_total_pago: soma,
+                  });
+                }}
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+            </div>
 
-            {/* NAVEGAÇÃO DAS ABAS */}
-            <nav className="flex flex-wrap gap-2">
-              {[
-                { id: "lancamentos", label: `Lançamentos e Alertas (${dados.lancamentos?.length || 0})` },
-                { id: "contas_repasses", label: `Contas e Repasses (${(dados.contas?.length || 0) + (dados.repasses?.length || 0)})` },
-                { id: "rubricas", label: `Rubricas Previsto x Executado (${dados.rubricas?.length || 0})` },
-                { id: "conciliacao", label: "Quadro de Divergências e Parecer" },
-                { id: "auditoria", label: `Trilha de Auditoria (${dados.logs?.length || 0})` },
-              ].map((t) => (
+            <div>
+              <label className="block text-xs font-medium text-red-700 mb-1">
+                Juros / Multa (Glosa Automática)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                value={lancamentoForm.valor_multa_juros}
+                onChange={(e) => {
+                  const m = e.target.value;
+                  const p = Number(lancamentoForm.valor_principal || 0);
+                  const soma = (p + Number(m || 0)).toFixed(2);
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    valor_multa_juros: m,
+                    valor_total_pago: soma,
+                  });
+                }}
+                className="w-full border border-red-300 bg-red-50/40 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Valor Total Pago (R$) *
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={lancamentoForm.valor_total_pago}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    valor_total_pago: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-semibold"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Favorecido *
+              </label>
+              <input
+                required
+                placeholder="Nome / Razão Social do favorecido"
+                value={lancamentoForm.favorecido_informado}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    favorecido_informado: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Categoria Fluxo de Caixa
+              </label>
+              <input
+                placeholder="Ex.: Pessoal, Materiais, Apoio"
+                value={lancamentoForm.fluxo_caixa_categoria}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    fluxo_caixa_categoria: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Meio de Conciliação
+              </label>
+              <input
+                value={lancamentoForm.meio_conciliacao}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    meio_conciliacao: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Observação / Conciliação
+              </label>
+              <input
+                placeholder="Observações da conferência..."
+                value={lancamentoForm.observacao_conciliacao}
+                onChange={(e) =>
+                  setLancamentoForm({
+                    ...lancamentoForm,
+                    observacao_conciliacao: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+            </div>
+
+            <div className="flex items-end gap-2">
+              <button
+                type="submit"
+                className="w-full bg-blue-600 text-white text-xs font-semibold px-3 py-2.5 rounded-lg"
+              >
+                {editLancId ? "Salvar Alteração" : "Adicionar Lançamento"}
+              </button>
+              {editLancId && (
                 <button
-                  key={t.id}
-                  onClick={() => setAba(t.id as any)}
-                  className={`px-4 py-2 rounded-lg text-sm font-medium ${
-                    aba === t.id ? "bg-blue-600 text-white" : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
-                  }`}
+                  type="button"
+                  onClick={() => {
+                    setEditLancId(null);
+                    setLancamentoForm(vazioLancamentoForm());
+                  }}
+                  className="text-xs px-3 py-2.5 rounded-lg border border-slate-300"
                 >
-                  {t.label}
+                  Cancelar
                 </button>
+              )}
+            </div>
+          </form>
+
+          {Number(lancamentoForm.valor_multa_juros || 0) > 0 && (
+            <div className="text-xs bg-red-50 border border-red-200 text-red-800 rounded-lg px-3 py-2">
+              Atenção: <strong>{fmtMoeda(lancamentoForm.valor_multa_juros)}</strong> de
+              juros/multa será lançado diretamente como <strong>GLOSADO</strong> (vedado).
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-left">
+                  <th className="p-2 border">Data</th>
+                  <th className="p-2 border">Doc</th>
+                  <th className="p-2 border">Favorecido (Padronizado)</th>
+                  <th className="p-2 border">Principal</th>
+                  <th className="p-2 border">Multa/Juros (Glosa)</th>
+                  <th className="p-2 border">Total Pago</th>
+                  <th className="p-2 border">Alerta</th>
+                  <th className="p-2 border">Status</th>
+                  <th className="p-2 border">Responsável</th>
+                  <th className="p-2 border">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lancamentos.map((l: any) => {
+                  const multa = Number(l.valor_multa_juros || 0);
+                  const principal =
+                    l.valor_principal !== undefined && l.valor_principal !== null
+                      ? Number(l.valor_principal)
+                      : Math.max(0, Number(l.valor_despesa || 0) - multa);
+                  return (
+                    <tr key={l.id} className={multa > 0 ? "bg-red-50/40" : ""}>
+                      <td className="p-2 border">{fmtData(l.data_pagamento)}</td>
+                      <td className="p-2 border">
+                        {l.tipo_documento} {l.numero_documento}
+                      </td>
+                      <td className="p-2 border">
+                        {l.favorecido_padronizado || l.favorecido_informado}
+                      </td>
+                      <td className="p-2 border">{fmtMoeda(principal)}</td>
+                      <td className="p-2 border font-semibold text-red-700">
+                        {fmtMoeda(multa)}
+                      </td>
+                      <td className="p-2 border font-medium">
+                        {fmtMoeda(l.valor_despesa)}
+                      </td>
+                      <td className="p-2 border">
+                        {l.tipo_alerta || (multa > 0 ? "VEDADO_JUROS_MULTA" : "OK")}
+                      </td>
+                      <td className="p-2 border">
+                        <span
+                          className={`px-2 py-0.5 rounded font-semibold ${
+                            l.status_revisao === "glosado"
+                              ? "bg-red-100 text-red-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {l.status_revisao || "conferido"}
+                        </span>
+                      </td>
+                      <td className="p-2 border">{l.responsavel_registro || "-"}</td>
+                      <td className="p-2 border space-x-1 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditLancId(l.id);
+                            setLancamentoForm({
+                              data_pagamento: l.data_pagamento
+                                ? String(l.data_pagamento).slice(0, 10)
+                                : "",
+                              tipo_documento: l.tipo_documento || "NF",
+                              numero_documento: l.numero_documento || "",
+                              valor_principal: String(principal),
+                              valor_multa_juros: String(multa),
+                              valor_total_pago: String(
+                                l.valor_despesa ?? principal + multa
+                              ),
+                              favorecido_informado: l.favorecido_informado || "",
+                              fluxo_caixa_categoria: l.fluxo_caixa_categoria || "",
+                              meio_conciliacao:
+                                l.meio_conciliacao || "Extrato Bancário",
+                              observacao_conciliacao: l.observacao_conciliacao || "",
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            acaoCompetencia(
+                              {
+                                acao: "excluir_item",
+                                tabela: "lancamentos_despesas",
+                                item_id: l.id,
+                              },
+                              "Lançamento removido."
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-red-600 text-white"
+                        >
+                          Excluir
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* ABA 2: CONTAS E REPASSES */}
+      {aba === "contas" && (
+        <section className="space-y-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">
+                {editContaId ? "Editando Conta Bancária" : "Resumo Bancário por Conta"}
+              </h3>
+              {editContaId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditContaId(null);
+                    setContaForm(vazioContaForm());
+                  }}
+                  className="text-xs underline text-slate-600"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                acaoCompetencia(
+                  {
+                    acao: editContaId ? "edit_conta" : "add_conta",
+                    item_id: editContaId,
+                    ...contaForm,
+                  },
+                  editContaId ? "Conta atualizada." : "Conta adicionada."
+                ).then(() => {
+                  setEditContaId(null);
+                  setContaForm(vazioContaForm());
+                });
+              }}
+              className="grid grid-cols-2 md:grid-cols-8 gap-2"
+            >
+              <input
+                required
+                placeholder="Finalidade"
+                value={contaForm.finalidade}
+                onChange={(e) =>
+                  setContaForm({ ...contaForm, finalidade: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
+              />
+              <input
+                required
+                placeholder="Tipo"
+                value={contaForm.tipo_conta}
+                onChange={(e) =>
+                  setContaForm({ ...contaForm, tipo_conta: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
+              />
+              <input
+                placeholder="Nº Conta"
+                value={contaForm.numero_conta}
+                onChange={(e) =>
+                  setContaForm({ ...contaForm, numero_conta: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Saldo Inicial"
+                value={contaForm.saldo_inicial}
+                onChange={(e) => {
+                  const si = e.target.value;
+                  const sf =
+                    Number(si || 0) +
+                    Number(contaForm.entradas || 0) -
+                    Number(contaForm.saidas || 0) +
+                    Number(contaForm.receitas_financeiras || 0);
+                  setContaForm({
+                    ...contaForm,
+                    saldo_inicial: si,
+                    saldo_final: sf.toFixed(2),
+                  });
+                }}
+                className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Entradas"
+                value={contaForm.entradas}
+                onChange={(e) => {
+                  const en = e.target.value;
+                  const sf =
+                    Number(contaForm.saldo_inicial || 0) +
+                    Number(en || 0) -
+                    Number(contaForm.saidas || 0) +
+                    Number(contaForm.receitas_financeiras || 0);
+                  setContaForm({
+                    ...contaForm,
+                    entradas: en,
+                    saldo_final: sf.toFixed(2),
+                  });
+                }}
+                className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Saídas"
+                value={contaForm.saidas}
+                onChange={(e) => {
+                  const sa = e.target.value;
+                  const sf =
+                    Number(contaForm.saldo_inicial || 0) +
+                    Number(contaForm.entradas || 0) -
+                    Number(sa || 0) +
+                    Number(contaForm.receitas_financeiras || 0);
+                  setContaForm({
+                    ...contaForm,
+                    saidas: sa,
+                    saldo_final: sf.toFixed(2),
+                  });
+                }}
+                className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Rendimentos"
+                value={contaForm.receitas_financeiras}
+                onChange={(e) => {
+                  const rf = e.target.value;
+                  const sf =
+                    Number(contaForm.saldo_inicial || 0) +
+                    Number(contaForm.entradas || 0) -
+                    Number(contaForm.saidas || 0) +
+                    Number(rf || 0);
+                  setContaForm({
+                    ...contaForm,
+                    receitas_financeiras: rf,
+                    saldo_final: sf.toFixed(2),
+                  });
+                }}
+                className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
+              />
+              <button
+                type="submit"
+                className="bg-blue-600 text-white text-xs font-semibold rounded-lg px-2 py-1.5"
+              >
+                {editContaId ? "Salvar" : "+ Add Conta"}
+              </button>
+            </form>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-left">
+                    <th className="p-2 border">Finalidade</th>
+                    <th className="p-2 border">Tipo</th>
+                    <th className="p-2 border">Conta</th>
+                    <th className="p-2 border">Saldo Inicial</th>
+                    <th className="p-2 border">Entradas</th>
+                    <th className="p-2 border">Saídas</th>
+                    <th className="p-2 border">Rendimentos</th>
+                    <th className="p-2 border">Saldo Final</th>
+                    <th className="p-2 border">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contas.map((ct: any) => (
+                    <tr key={ct.id}>
+                      <td className="p-2 border font-medium">{ct.finalidade}</td>
+                      <td className="p-2 border">{ct.tipo_conta}</td>
+                      <td className="p-2 border">{ct.numero_conta || "-"}</td>
+                      <td className="p-2 border">{fmtMoeda(ct.saldo_inicial)}</td>
+                      <td className="p-2 border">{fmtMoeda(ct.entradas)}</td>
+                      <td className="p-2 border">{fmtMoeda(ct.saidas)}</td>
+                      <td className="p-2 border">
+                        {fmtMoeda(ct.receitas_financeiras)}
+                      </td>
+                      <td className="p-2 border font-bold">
+                        {fmtMoeda(ct.saldo_final)}
+                      </td>
+                      <td className="p-2 border space-x-1 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditContaId(ct.id);
+                            setContaForm({
+                              finalidade: ct.finalidade || "MOVIMENTO",
+                              tipo_conta: ct.tipo_conta || "CORRENTE",
+                              numero_conta: ct.numero_conta || "",
+                              saldo_inicial: String(ct.saldo_inicial ?? 0),
+                              entradas: String(ct.entradas ?? 0),
+                              saidas: String(ct.saidas ?? 0),
+                              receitas_financeiras: String(
+                                ct.receitas_financeiras ?? 0
+                              ),
+                              saldo_final: String(ct.saldo_final ?? 0),
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            acaoCompetencia(
+                              {
+                                acao: "excluir_item",
+                                tabela: "resumo_bancario_contas",
+                                item_id: ct.id,
+                              },
+                              "Conta removida."
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-red-600 text-white"
+                        >
+                          Excluir
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+            <h3 className="font-bold text-base">Repasses Recebidos no Mês</h3>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                acaoCompetencia(
+                  {
+                    acao: editRepasseId ? "edit_repasse" : "add_repasse",
+                    item_id: editRepasseId,
+                    ...repasseForm,
+                  },
+                  editRepasseId ? "Repasse atualizado." : "Repasse adicionado."
+                ).then(() => {
+                  setEditRepasseId(null);
+                  setRepasseForm({
+                    data_credito: "",
+                    descricao: "Repasse Contrato de Gestão",
+                    valor: "",
+                  });
+                });
+              }}
+              className="grid grid-cols-1 md:grid-cols-4 gap-2"
+            >
+              <input
+                type="date"
+                required
+                value={repasseForm.data_credito}
+                onChange={(e) =>
+                  setRepasseForm({ ...repasseForm, data_credito: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <input
+                placeholder="Descrição"
+                value={repasseForm.descricao}
+                onChange={(e) =>
+                  setRepasseForm({ ...repasseForm, descricao: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                required
+                placeholder="Valor (R$)"
+                value={repasseForm.valor}
+                onChange={(e) =>
+                  setRepasseForm({ ...repasseForm, valor: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <button
+                type="submit"
+                className="bg-blue-600 text-white text-xs font-semibold rounded-lg px-3 py-2"
+              >
+                {editRepasseId ? "Salvar Repasse" : "+ Add Repasse"}
+              </button>
+            </form>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-left">
+                    <th className="p-2 border">Data</th>
+                    <th className="p-2 border">Descrição</th>
+                    <th className="p-2 border">Valor</th>
+                    <th className="p-2 border">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {repasses.map((r: any) => (
+                    <tr key={r.id}>
+                      <td className="p-2 border">{fmtData(r.data_credito)}</td>
+                      <td className="p-2 border">{r.descricao}</td>
+                      <td className="p-2 border font-semibold">
+                        {fmtMoeda(r.valor)}
+                      </td>
+                      <td className="p-2 border space-x-1 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditRepasseId(r.id);
+                            setRepasseForm({
+                              data_credito: r.data_credito
+                                ? String(r.data_credito).slice(0, 10)
+                                : "",
+                              descricao: r.descricao || "",
+                              valor: String(r.valor ?? ""),
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            acaoCompetencia(
+                              {
+                                acao: "excluir_item",
+                                tabela: "repasses_entradas",
+                                item_id: r.id,
+                              },
+                              "Repasse removido."
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-red-600 text-white"
+                        >
+                          Excluir
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO + SALDO ACUMULADO */}
+      {aba === "rubricas" && (
+        <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex justify-between items-center">
+            <h3 className="font-bold text-base">
+              {editRubricaId
+                ? "Editando Rubrica"
+                : "Execução por Rubrica (Global, Acumulado e Saldo)"}
+            </h3>
+            {editRubricaId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditRubricaId(null);
+                  setRubricaForm(vazioRubricaForm());
+                }}
+                className="text-xs underline text-slate-600"
+              >
+                Cancelar
+              </button>
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              acaoCompetencia(
+                {
+                  acao: editRubricaId ? "edit_rubrica" : "add_rubrica",
+                  item_id: editRubricaId,
+                  ...rubricaForm,
+                },
+                editRubricaId ? "Rubrica atualizada." : "Rubrica adicionada."
+              ).then(() => {
+                setEditRubricaId(null);
+                setRubricaForm(vazioRubricaForm());
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-6 gap-2"
+          >
+            <select
+              value={rubricaForm.grupo}
+              onChange={(e) =>
+                setRubricaForm({ ...rubricaForm, grupo: e.target.value })
+              }
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+            >
+              {[
+                "A_PESSOAL",
+                "B_MATERIAIS_MEDICAMENTOS",
+                "C_AREA_APOIO",
+                "RATEIO_CONTRATADA",
+                "INVESTIMENTO",
+              ].map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
               ))}
-            </nav>
+            </select>
+            <input
+              required
+              placeholder="Nome da Rubrica"
+              value={rubricaForm.nome_rubrica}
+              onChange={(e) =>
+                setRubricaForm({ ...rubricaForm, nome_rubrica: e.target.value })
+              }
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Valor Global (R$)"
+              value={rubricaForm.valor_global_previsto}
+              onChange={(e) =>
+                setRubricaForm({
+                  ...rubricaForm,
+                  valor_global_previsto: e.target.value,
+                })
+              }
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Prev. Mensal (R$)"
+              value={rubricaForm.custo_mensal_previsto}
+              onChange={(e) =>
+                setRubricaForm({
+                  ...rubricaForm,
+                  custo_mensal_previsto: e.target.value,
+                })
+              }
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Executado Mês (R$)"
+              value={rubricaForm.valor_executado}
+              onChange={(e) =>
+                setRubricaForm({
+                  ...rubricaForm,
+                  valor_executado: e.target.value,
+                })
+              }
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+            />
+            <button
+              type="submit"
+              className="bg-blue-600 text-white text-xs font-semibold px-3 py-2 rounded-lg"
+            >
+              {editRubricaId ? "Salvar" : "+ Add Rubrica"}
+            </button>
+          </form>
 
-            {/* ABA 1: LANÇAMENTOS DE DESPESAS + ALERTAS */}
-            {aba === "lancamentos" && (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-5">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-bold text-base">
-                    {editLancId ? "Editando Lançamento de Despesa" : "Novo Lançamento de Despesa (Alimentação Própria)"}
-                  </h3>
-                  {editLancId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditLancId(null);
-                        setLancForm({ data_pagamento: "", tipo_documento: "NF", numero_documento: "", favorecido_informado: "", fluxo_caixa_categoria: "", valor_despesa: "", meio_conciliacao: "Extrato Bancário", observacao_conciliacao: "" });
-                      }}
-                      className="text-xs text-slate-600 underline"
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-left">
+                  <th className="p-2 border">Grupo</th>
+                  <th className="p-2 border">Rubrica</th>
+                  <th className="p-2 border">Valor Global</th>
+                  <th className="p-2 border">Prev. Mensal</th>
+                  <th className="p-2 border">Exec. Mês</th>
+                  <th className="p-2 border">Acumulado até o Mês</th>
+                  <th className="p-2 border">Saldo Final</th>
+                  <th className="p-2 border">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rubricas.map((rb: any) => (
+                  <tr key={rb.id}>
+                    <td className="p-2 border">{rb.grupo}</td>
+                    <td className="p-2 border font-medium">{rb.nome_rubrica}</td>
+                    <td className="p-2 border">
+                      {fmtMoeda(rb.valor_global_previsto)}
+                    </td>
+                    <td className="p-2 border">
+                      {fmtMoeda(rb.custo_mensal_previsto)}
+                    </td>
+                    <td className="p-2 border">{fmtMoeda(rb.valor_executado)}</td>
+                    <td className="p-2 border font-semibold text-blue-800">
+                      {fmtMoeda(rb.acumulado_ate_mes)}
+                    </td>
+                    <td
+                      className={`p-2 border font-bold ${
+                        Number(rb.saldo_final || 0) < 0
+                          ? "text-red-700"
+                          : "text-emerald-700"
+                      }`}
                     >
-                      Cancelar edição
-                    </button>
-                  )}
-                </div>
+                      {fmtMoeda(rb.saldo_final)}
+                    </td>
+                    <td className="p-2 border space-x-1 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditRubricaId(rb.id);
+                          setRubricaForm({
+                            grupo: rb.grupo || "A_PESSOAL",
+                            nome_rubrica: rb.nome_rubrica || "",
+                            valor_global_previsto: String(
+                              rb.valor_global_previsto ?? ""
+                            ),
+                            custo_mensal_previsto: String(
+                              rb.custo_mensal_previsto ?? ""
+                            ),
+                            valor_executado: String(rb.valor_executado ?? ""),
+                          });
+                        }}
+                        className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          acaoCompetencia(
+                            {
+                              acao: "excluir_item",
+                              tabela: "execucao_rubricas",
+                              item_id: rb.id,
+                            },
+                            "Rubrica removida."
+                          )
+                        }
+                        className="px-2 py-0.5 rounded bg-red-600 text-white"
+                      >
+                        Excluir
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
-                {possivelDuplicidadeAntesSalvar && (
-                  <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-lg text-xs font-medium">
-                    Alerta preventivo: já existe lançamento nesta competência com o mesmo favorecido e mesmo valor (e mesma data ou documento). Confira antes de salvar.
-                  </div>
-                )}
+      {/* ABA 4: DIVERGÊNCIAS E PARECER */}
+      {aba === "divergencias" && (
+        <section className="space-y-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+            <h3 className="font-bold text-base">Quadro de Divergências</h3>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                acaoCompetencia(
+                  { acao: "salvar_divergencia", ...divergenciaForm },
+                  "Divergência salva."
+                );
+              }}
+              className="grid grid-cols-1 md:grid-cols-5 gap-2"
+            >
+              <select
+                value={divergenciaForm.eixo}
+                onChange={(e) =>
+                  setDivergenciaForm({ ...divergenciaForm, eixo: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              >
+                {[
+                  "REPASSES",
+                  "SALDO_INICIAL",
+                  "DESPESAS",
+                  "SALDO_FINAL",
+                  "RATEIO",
+                ].map((ex) => (
+                  <option key={ex} value={ex}>
+                    {ex}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Planilha D"
+                value={divergenciaForm.valor_planilha_d}
+                onChange={(e) =>
+                  setDivergenciaForm({
+                    ...divergenciaForm,
+                    valor_planilha_d: e.target.value,
+                  })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Planilha K"
+                value={divergenciaForm.valor_planilha_k}
+                onChange={(e) =>
+                  setDivergenciaForm({
+                    ...divergenciaForm,
+                    valor_planilha_k: e.target.value,
+                  })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <input
+                placeholder="Justificativa"
+                value={divergenciaForm.justificativa}
+                onChange={(e) =>
+                  setDivergenciaForm({
+                    ...divergenciaForm,
+                    justificativa: e.target.value,
+                  })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <button
+                type="submit"
+                className="bg-blue-600 text-white text-xs font-semibold rounded-lg px-3 py-2"
+              >
+                Salvar Eixo
+              </button>
+            </form>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const acao = editLancId ? "edit_lancamento" : "add_lancamento";
-                    acaoCompetencia(
-                      { acao, item_id: editLancId, ...lancForm },
-                      editLancId ? "Lançamento atualizado." : "Lançamento registrado."
-                    ).then(() => {
-                      setEditLancId(null);
-                      setLancForm({
-                        data_pagamento: "",
-                        tipo_documento: "NF",
-                        numero_documento: "",
-                        favorecido_informado: "",
-                        fluxo_caixa_categoria: "",
-                        valor_despesa: "",
-                        meio_conciliacao: "Extrato Bancário",
-                        observacao_conciliacao: "",
-                      });
-                    });
-                  }}
-                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
-                >
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Data Pagamento *</label>
-                    <input type="date" required value={lancForm.data_pagamento} onChange={(e) => setLancForm({ ...lancForm, data_pagamento: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Tipo Documento</label>
-                    <select value={lancForm.tipo_documento} onChange={(e) => setLancForm({ ...lancForm, tipo_documento: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm">
-                      {["NF", "DARF", "GFD", "TARIFA", "IOF/IR", "FOLHA", "FÉRIAS", "RESCISÃO", "ACORDO", "RPA", "RATEIO", "ADIANTAMENTO", "BOLETO"].map((tp) => (
-                        <option key={tp} value={tp}>{tp}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Nº Documento</label>
-                    <input placeholder="Ex.: 1245" value={lancForm.numero_documento} onChange={(e) => setLancForm({ ...lancForm, numero_documento: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Valor (R$) *</label>
-                    <input type="number" step="0.01" required placeholder="0.00" value={lancForm.valor_despesa} onChange={(e) => setLancForm({ ...lancForm, valor_despesa: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium mb-1">Favorecido *</label>
-                    <input required placeholder="Nome / Razão Social do favorecido" value={lancForm.favorecido_informado} onChange={(e) => setLancForm({ ...lancForm, favorecido_informado: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Categoria Fluxo de Caixa</label>
-                    <input placeholder="Ex.: Pessoal, Materiais, Apoio" value={lancForm.fluxo_caixa_categoria} onChange={(e) => setLancForm({ ...lancForm, fluxo_caixa_categoria: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Meio de Conciliação</label>
-                    <input placeholder="Ex.: Extrato Custeio" value={lancForm.meio_conciliacao} onChange={(e) => setLancForm({ ...lancForm, meio_conciliacao: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  </div>
-                  <div className="sm:col-span-2 lg:col-span-3">
-                    <label className="block text-xs font-medium mb-1">Observação / Conciliação (ex.: multa, juros, glosa)</label>
-                    <input placeholder="Observações da conferência..." value={lancForm.observacao_conciliacao} onChange={(e) => setLancForm({ ...lancForm, observacao_conciliacao: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  </div>
-                  <div className="flex items-end">
-                    <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 px-4 rounded-lg">
-                      {editLancId ? "Salvar Alteração" : "Adicionar Lançamento"}
-                    </button>
-                  </div>
-                </form>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-left">
+                    <th className="p-2 border">Eixo</th>
+                    <th className="p-2 border">Planilha D</th>
+                    <th className="p-2 border">Planilha K</th>
+                    <th className="p-2 border">Justificativa</th>
+                    <th className="p-2 border">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {divergencias.map((d: any) => (
+                    <tr key={d.id}>
+                      <td className="p-2 border font-semibold">{d.eixo}</td>
+                      <td className="p-2 border">
+                        {fmtMoeda(d.valor_planilha_d)}
+                      </td>
+                      <td className="p-2 border">
+                        {fmtMoeda(d.valor_planilha_k)}
+                      </td>
+                      <td className="p-2 border">{d.justificativa || "-"}</td>
+                      <td className="p-2 border">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            acaoCompetencia(
+                              {
+                                acao: "excluir_item",
+                                tabela: "conciliacao_divergencias",
+                                item_id: d.id,
+                              },
+                              "Divergência removida."
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-red-600 text-white"
+                        >
+                          Excluir
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-left">
-                        <th className="p-2 border">Data</th>
-                        <th className="p-2 border">Doc</th>
-                        <th className="p-2 border">Favorecido (Padronizado)</th>
-                        <th className="p-2 border">Valor</th>
-                        <th className="p-2 border">Multa/Juros</th>
-                        <th className="p-2 border">Alerta</th>
-                        <th className="p-2 border">Status</th>
-                        <th className="p-2 border">Responsável</th>
-                        <th className="p-2 border">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(dados.lancamentos || []).map((l: any) => (
-                        <tr key={l.id} className={l.status_revisao === "glosado" ? "bg-red-50/60" : ""}>
-                          <td className="p-2 border">{fmtData(l.data_pagamento)}</td>
-                          <td className="p-2 border">{l.tipo_documento} {l.numero_documento}</td>
-                          <td className="p-2 border">{l.favorecido_padronizado || l.favorecido_informado}</td>
-                          <td className="p-2 border font-medium">{fmtMoeda(l.valor_despesa)}</td>
-                          <td className="p-2 border">{fmtMoeda(l.valor_multa_juros)}</td>
-                          <td className="p-2 border">
-                            <span className={`px-2 py-0.5 rounded font-semibold ${l.tipo_alerta && l.tipo_alerta !== "OK" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-800"}`}>
-                              {l.tipo_alerta || "OK"}
-                            </span>
-                          </td>
-                          <td className="p-2 border">{l.status_revisao}</td>
-                          <td className="p-2 border">{l.responsavel_registro || "-"}</td>
-                          <td className="p-2 border space-x-1 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditLancId(l.id);
-                                setLancForm({
-                                  data_pagamento: String(l.data_pagamento || "").slice(0, 10),
-                                  tipo_documento: l.tipo_documento || "NF",
-                                  numero_documento: l.numero_documento || "",
-                                  favorecido_informado: l.favorecido_informado || "",
-                                  fluxo_caixa_categoria: l.fluxo_caixa_categoria || "",
-                                  valor_despesa: String(l.valor_despesa ?? ""),
-                                  meio_conciliacao: l.meio_conciliacao || "",
-                                  observacao_conciliacao: l.observacao_conciliacao || "",
-                                });
-                              }}
-                              className="px-2 py-1 rounded bg-slate-700 text-white"
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => acaoCompetencia({ acao: "status_lancamento", lancamento_id: l.id, status_revisao: l.status_revisao === "glosado" ? "conferido" : "glosado", motivo_glosa: "Marcado na conferência" }, "Status atualizado.")}
-                              className="px-2 py-1 rounded bg-amber-600 text-white"
-                            >
-                              {l.status_revisao === "glosado" ? "Desglosar" : "Glosar"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "lancamentos_despesas", item_id: l.id }, "Lançamento removido.")}
-                              className="px-2 py-1 rounded bg-red-600 text-white"
-                            >
-                              Excluir
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3">
+            <h3 className="font-bold text-base">Parecer Técnico da Competência</h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <select
+                value={parecerForm.parecer_tipo}
+                onChange={(e) =>
+                  setParecerForm({ ...parecerForm, parecer_tipo: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              >
+                <option value="APROVADO">APROVADO</option>
+                <option value="RESSALVAS">APROVADO COM RESSALVAS</option>
+                <option value="GLOSA_PARCIAL">GLOSA PARCIAL</option>
+                <option value="REJEITADO">REJEITADO</option>
+              </select>
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Retenção Recomendada (R$)"
+                value={parecerForm.valor_retencao_recomendada}
+                onChange={(e) =>
+                  setParecerForm({
+                    ...parecerForm,
+                    valor_retencao_recomendada: e.target.value,
+                  })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+              <select
+                value={parecerForm.status}
+                onChange={(e) =>
+                  setParecerForm({ ...parecerForm, status: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              >
+                <option value="em_revisao">Em revisão</option>
+                <option value="fechado">Fechado</option>
+              </select>
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Observações de variação anormal..."
+              value={parecerForm.observacoes_variacao_anormal}
+              onChange={(e) =>
+                setParecerForm({
+                  ...parecerForm,
+                  observacoes_variacao_anormal: e.target.value,
+                })
+              }
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+            <textarea
+              rows={3}
+              placeholder="Conclusão técnica..."
+              value={parecerForm.texto_conclusao}
+              onChange={(e) =>
+                setParecerForm({ ...parecerForm, texto_conclusao: e.target.value })
+              }
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                acaoCompetencia(
+                  { acao: "salvar_parecer", ...parecerForm },
+                  "Parecer salvo."
+                )
+              }
+              className="bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg"
+            >
+              Salvar Parecer
+            </button>
+          </div>
+        </section>
+      )}
 
-            {/* ABA 2: CONTAS BANCÁRIAS E REPASSES */}
-            {aba === "contas_repasses" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-                  <div className="flex justify-between items-center">
-                    <h3 className="font-bold text-base">{editRepasseId ? "Editando Repasse" : "Repasses / Entradas"}</h3>
-                    {editRepasseId && (
-                      <button type="button" onClick={() => { setEditRepasseId(null); setRepasseForm({ data_credito: "", descricao: "Repasse Contrato de Gestão", valor: "" }); }} className="text-xs underline text-slate-600">Cancelar</button>
-                    )}
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      acaoCompetencia(
-                        { acao: editRepasseId ? "edit_repasse" : "add_repasse", item_id: editRepasseId, ...repasseForm },
-                        editRepasseId ? "Repasse atualizado." : "Repasse salvo."
-                      ).then(() => {
-                        setEditRepasseId(null);
-                        setRepasseForm({ data_credito: "", descricao: "Repasse Contrato de Gestão", valor: "" });
-                      });
-                    }}
-                    className="grid grid-cols-1 sm:grid-cols-3 gap-2"
-                  >
-                    <input type="date" required value={repasseForm.data_credito} onChange={(e) => setRepasseForm({ ...repasseForm, data_credito: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                    <input placeholder="Descrição" value={repasseForm.descricao} onChange={(e) => setRepasseForm({ ...repasseForm, descricao: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                    <div className="flex gap-1.5">
-                      <input type="number" step="0.01" required placeholder="Valor" value={repasseForm.valor} onChange={(e) => setRepasseForm({ ...repasseForm, valor: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm w-full" />
-                      <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 rounded-lg">{editRepasseId ? "Salvar" : "+ Add"}</button>
-                    </div>
-                  </form>
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-left">
-                        <th className="p-2 border">Data</th>
-                        <th className="p-2 border">Descrição</th>
-                        <th className="p-2 border">Valor</th>
-                        <th className="p-2 border">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(dados.repasses || []).map((r: any) => (
-                        <tr key={r.id}>
-                          <td className="p-2 border">{fmtData(r.data_credito)}</td>
-                          <td className="p-2 border">{r.descricao}</td>
-                          <td className="p-2 border font-medium">{fmtMoeda(r.valor)}</td>
-                          <td className="p-2 border space-x-1 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditRepasseId(r.id);
-                                setRepasseForm({ data_credito: String(r.data_credito || "").slice(0, 10), descricao: r.descricao || "", valor: String(r.valor ?? "") });
-                              }}
-                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
-                            >
-                              Editar
-                            </button>
-                            <button type="button" onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "repasses_entradas", item_id: r.id }, "Repasse excluído.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-                  <div className="flex justify-between items-center">
-                    <h3 className="font-bold text-base">{editContaId ? "Editando Conta Bancária" : "Resumo Bancário por Conta"}</h3>
-                    {editContaId && (
-                      <button type="button" onClick={() => { setEditContaId(null); setContaForm({ finalidade: "CUSTEIO", tipo_conta: "Conta Corrente", numero_conta: "", saldo_inicial: "", entradas: "", saidas: "", receitas_financeiras: "", saldo_final: "" }); }} className="text-xs underline text-slate-600">Cancelar</button>
-                    )}
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      acaoCompetencia(
-                        { acao: editContaId ? "edit_conta" : "add_conta", item_id: editContaId, ...contaForm },
-                        editContaId ? "Conta atualizada." : "Conta adicionada."
-                      ).then(() => {
-                        setEditContaId(null);
-                        setContaForm({ finalidade: "CUSTEIO", tipo_conta: "Conta Corrente", numero_conta: "", saldo_inicial: "", entradas: "", saidas: "", receitas_financeiras: "", saldo_final: "" });
-                      });
-                    }}
-                    className="grid grid-cols-2 sm:grid-cols-4 gap-2"
-                  >
-                    <select value={contaForm.finalidade} onChange={(e) => setContaForm({ ...contaForm, finalidade: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs">
-                      {["CUSTEIO", "PROVISAO", "INVESTIMENTO", "ADIANTAMENTO"].map((f) => <option key={f} value={f}>{f}</option>)}
-                    </select>
-                    <input placeholder="Tipo (ex.: CDB)" required value={contaForm.tipo_conta} onChange={(e) => setContaForm({ ...contaForm, tipo_conta: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    <input placeholder="Nº Conta" value={contaForm.numero_conta} onChange={(e) => setContaForm({ ...contaForm, numero_conta: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    <input type="number" step="0.01" placeholder="Saldo Inicial" value={contaForm.saldo_inicial} onChange={(e) => setContaForm({ ...contaForm, saldo_inicial: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    <input type="number" step="0.01" placeholder="Entradas" value={contaForm.entradas} onChange={(e) => setContaForm({ ...contaForm, entradas: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    <input type="number" step="0.01" placeholder="Saídas" value={contaForm.saidas} onChange={(e) => setContaForm({ ...contaForm, saidas: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    <input type="number" step="0.01" placeholder="Saldo Final" value={contaForm.saldo_final} onChange={(e) => setContaForm({ ...contaForm, saldo_final: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    <button type="submit" className="bg-blue-600 text-white text-xs font-semibold rounded-lg">{editContaId ? "Salvar" : "+ Salvar Conta"}</button>
-                  </form>
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-left">
-                        <th className="p-2 border">Finalidade</th>
-                        <th className="p-2 border">Conta</th>
-                        <th className="p-2 border">Saldo Final</th>
-                        <th className="p-2 border">Dif. Bancária</th>
-                        <th className="p-2 border">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(dados.contas || []).map((c: any) => (
-                        <tr key={c.id}>
-                          <td className="p-2 border">{c.finalidade}</td>
-                          <td className="p-2 border">{c.tipo_conta} {c.numero_conta}</td>
-                          <td className="p-2 border font-medium">{fmtMoeda(c.saldo_final)}</td>
-                          <td className="p-2 border">{fmtMoeda(c.diferenca_bancaria)}</td>
-                          <td className="p-2 border space-x-1 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditContaId(c.id);
-                                setContaForm({
-                                  finalidade: c.finalidade || "CUSTEIO",
-                                  tipo_conta: c.tipo_conta || "Conta Corrente",
-                                  numero_conta: c.numero_conta || "",
-                                  saldo_inicial: String(c.saldo_inicial ?? ""),
-                                  entradas: String(c.entradas ?? ""),
-                                  saidas: String(c.saidas ?? ""),
-                                  receitas_financeiras: String(c.receitas_financeiras ?? ""),
-                                  saldo_final: String(c.saldo_final ?? ""),
-                                });
-                              }}
-                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
-                            >
-                              Editar
-                            </button>
-                            <button type="button" onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "resumo_bancario_contas", item_id: c.id }, "Conta excluída.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO + SALDO ACUMULADO */}
-            {aba === "rubricas" && (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-                <div className="flex justify-between items-center">
-                  <h3 className="font-bold text-base">
-                    {editRubricaId ? "Editando Rubrica" : "Execução por Rubrica (Global, Acumulado e Saldo)"}
-                  </h3>
-                  {editRubricaId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditRubricaId(null);
-                        setRubricaForm({
-                          grupo: "A_PESSOAL",
-                          nome_rubrica: "",
-                          valor_global_previsto: "",
-                          custo_mensal_previsto: "",
-                          valor_executado: "",
-                        });
-                      }}
-                      className="text-xs underline text-slate-600"
-                    >
-                      Cancelar
-                    </button>
-                  )}
-                </div>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    acaoCompetencia(
-                      { acao: editRubricaId ? "edit_rubrica" : "add_rubrica", item_id: editRubricaId, ...rubricaForm },
-                      editRubricaId ? "Rubrica atualizada." : "Rubrica adicionada."
-                    ).then(() => {
-                      setEditRubricaId(null);
-                      setRubricaForm({
-                        grupo: "A_PESSOAL",
-                        nome_rubrica: "",
-                        valor_global_previsto: "",
-                        custo_mensal_previsto: "",
-                        valor_executado: "",
-                      });
-                    });
-                  }}
-                  className="grid grid-cols-1 sm:grid-cols-6 gap-2"
-                >
-                  <select
-                    value={rubricaForm.grupo}
-                    onChange={(e) => setRubricaForm({ ...rubricaForm, grupo: e.target.value })}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-                  >
-                    {["A_PESSOAL", "B_MATERIAIS_MEDICAMENTOS", "C_AREA_APOIO", "RATEIO_CONTRATADA", "INVESTIMENTO"].map((g) => (
-                      <option key={g} value={g}>{g}</option>
-                    ))}
-                  </select>
-                  <input
-                    required
-                    placeholder="Nome da Rubrica"
-                    value={rubricaForm.nome_rubrica}
-                    onChange={(e) => setRubricaForm({ ...rubricaForm, nome_rubrica: e.target.value })}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Valor Global (R$)"
-                    value={rubricaForm.valor_global_previsto}
-                    onChange={(e) => setRubricaForm({ ...rubricaForm, valor_global_previsto: e.target.value })}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Prev. Mensal (R$)"
-                    value={rubricaForm.custo_mensal_previsto}
-                    onChange={(e) => setRubricaForm({ ...rubricaForm, custo_mensal_previsto: e.target.value })}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Executado Mês (R$)"
-                    value={rubricaForm.valor_executado}
-                    onChange={(e) => setRubricaForm({ ...rubricaForm, valor_executado: e.target.value })}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-                  />
-                  <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 py-2 rounded-lg">
-                    {editRubricaId ? "Salvar" : "+ Add Rubrica"}
-                  </button>
-                </form>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-left">
-                        <th className="p-2 border">Grupo</th>
-                        <th className="p-2 border">Rubrica</th>
-                        <th className="p-2 border">Valor Global</th>
-                        <th className="p-2 border">Prev. Mensal</th>
-                        <th className="p-2 border">Exec. Mês</th>
-                        <th className="p-2 border">Acumulado até o Mês</th>
-                        <th className="p-2 border">Saldo Final</th>
-                        <th className="p-2 border">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(dados.rubricas || []).map((rb: any) => (
-                        <tr key={rb.id}>
-                          <td className="p-2 border">{rb.grupo}</td>
-                          <td className="p-2 border font-medium">{rb.nome_rubrica}</td>
-                          <td className="p-2 border">{fmtMoeda(rb.valor_global_previsto)}</td>
-                          <td className="p-2 border">{fmtMoeda(rb.custo_mensal_previsto)}</td>
-                          <td className="p-2 border">{fmtMoeda(rb.valor_executado)}</td>
-                          <td className="p-2 border font-semibold text-blue-800">{fmtMoeda(rb.acumulado_ate_mes)}</td>
-                          <td className={`p-2 border font-bold ${Number(rb.saldo_final || 0) < 0 ? "text-red-700" : "text-emerald-700"}`}>
-                            {fmtMoeda(rb.saldo_final)}
-                          </td>
-                          <td className="p-2 border space-x-1 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditRubricaId(rb.id);
-                                setRubricaForm({
-                                  grupo: rb.grupo || "A_PESSOAL",
-                                  nome_rubrica: rb.nome_rubrica || "",
-                                  valor_global_previsto: String(rb.valor_global_previsto ?? ""),
-                                  custo_mensal_previsto: String(rb.custo_mensal_previsto ?? ""),
-                                  valor_executado: String(rb.valor_executado ?? ""),
-                                });
-                              }}
-                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "execucao_rubricas", item_id: rb.id }, "Rubrica removida.")}
-                              className="px-2 py-0.5 rounded bg-red-600 text-white"
-                            >
-                              Excluir
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* ABA 4: QUADRO DE DIVERGÊNCIAS E PARECER */}
-            {aba === "conciliacao" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-                  <h3 className="font-bold text-base">Quadro de Divergências (Rubrica x Fluxo de Caixa)</h3>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      acaoCompetencia({ acao: "salvar_divergencia", ...divForm }, "Divergência salva.").then(() =>
-                        setDivForm({ eixo: "PROVISAO", valor_planilha_d: "", valor_planilha_k: "", justificativa: "" })
-                      );
-                    }}
-                    className="space-y-2.5"
-                  >
-                    <div className="grid grid-cols-3 gap-2">
-                      <select value={divForm.eixo} onChange={(e) => setDivForm({ ...divForm, eixo: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs">
-                        {["PROVISAO", "RATEIO", "IOF_IR", "TARIFA_PROVISAO", "PGTO_INDEVIDO"].map((ex) => (
-                          <option key={ex} value={ex}>{ex}</option>
-                        ))}
-                      </select>
-                      <input type="number" step="0.01" placeholder="Valor Rubrica" value={divForm.valor_planilha_d} onChange={(e) => setDivForm({ ...divForm, valor_planilha_d: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                      <input type="number" step="0.01" placeholder="Valor Fluxo Caixa" value={divForm.valor_planilha_k} onChange={(e) => setDivForm({ ...divForm, valor_planilha_k: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs" />
-                    </div>
-                    <input placeholder="Justificativa / apontamento da comissão" value={divForm.justificativa} onChange={(e) => setDivForm({ ...divForm, justificativa: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs" />
-                    <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-4 py-2 rounded-lg">Salvar Eixo de Divergência</button>
-                  </form>
-
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-left">
-                        <th className="p-2 border">Eixo</th>
-                        <th className="p-2 border">Rubrica</th>
-                        <th className="p-2 border">Fluxo</th>
-                        <th className="p-2 border">Diferença</th>
-                        <th className="p-2 border">Justificativa</th>
-                        <th className="p-2 border">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(dados.divergencias || []).map((dv: any) => (
-                        <tr key={dv.id}>
-                          <td className="p-2 border font-medium">{dv.eixo}</td>
-                          <td className="p-2 border">{fmtMoeda(dv.valor_planilha_d)}</td>
-                          <td className="p-2 border">{fmtMoeda(dv.valor_planilha_k)}</td>
-                          <td className="p-2 border">{fmtMoeda(dv.diferenca)}</td>
-                          <td className="p-2 border">{dv.justificativa || "-"}</td>
-                          <td className="p-2 border space-x-1 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => setDivForm({ eixo: dv.eixo, valor_planilha_d: String(dv.valor_planilha_d ?? ""), valor_planilha_k: String(dv.valor_planilha_k ?? ""), justificativa: dv.justificativa || "" })}
-                              className="px-2 py-0.5 rounded bg-slate-700 text-white"
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "conciliacao_divergencias", item_id: dv.id }, "Divergência excluída.")}
-                              className="px-2 py-0.5 rounded bg-red-600 text-white"
-                            >
-                              Excluir
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3">
-                  <h3 className="font-bold text-base">Parecer e Conclusão da Competência</h3>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      acaoCompetencia({ acao: "salvar_parecer", ...parecerForm }, "Parecer salvo.");
-                    }}
-                    className="space-y-3"
-                  >
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-xs font-medium mb-1">Parecer</label>
-                        <select value={parecerForm.parecer_tipo} onChange={(e) => setParecerForm({ ...parecerForm, parecer_tipo: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm">
-                          <option value="aprovado">Aprovado</option>
-                          <option value="ressalvas">Aprovado com Ressalvas</option>
-                          <option value="reprovado">Reprovado</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium mb-1">Retenção Recomendada (R$)</label>
-                        <input type="number" step="0.01" value={parecerForm.valor_retencao_recomendada} onChange={(e) => setParecerForm({ ...parecerForm, valor_retencao_recomendada: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium mb-1">Observações de Variação Anormal</label>
-                      <textarea rows={2} value={parecerForm.observacoes_variacao_anormal} onChange={(e) => setParecerForm({ ...parecerForm, observacoes_variacao_anormal: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium mb-1">Texto de Conclusão</label>
-                      <textarea rows={3} value={parecerForm.texto_conclusao} onChange={(e) => setParecerForm({ ...parecerForm, texto_conclusao: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                    </div>
-                    <button type="submit" className="bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold px-4 py-2 rounded-lg">
-                      Salvar Parecer da Competência
-                    </button>
-                  </form>
-                </div>
-              </div>
-            )}
-
-            {/* ABA 5: TRILHA DE AUDITORIA */}
-            {aba === "auditoria" && (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3">
-                <h3 className="font-bold text-base">Trilha de Auditoria (Quem, Quando e O Quê)</h3>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-left">
-                        <th className="p-2 border">Data/Hora</th>
-                        <th className="p-2 border">Responsável</th>
-                        <th className="p-2 border">Ação</th>
-                        <th className="p-2 border">Tabela</th>
-                        <th className="p-2 border">Resumo da Alteração</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(dados.logs || []).map((lg: any) => (
-                        <tr key={lg.id}>
-                          <td className="p-2 border whitespace-nowrap">{new Date(lg.criado_em).toLocaleString("pt-BR")}</td>
-                          <td className="p-2 border font-medium">{lg.responsavel || "-"}</td>
-                          <td className="p-2 border">{lg.acao}</td>
-                          <td className="p-2 border">{lg.tabela_afetada}</td>
-                          <td className="p-2 border max-w-xl truncate">
-                            {JSON.stringify(lg.dados_novos || lg.dados_anteriores || {})}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+      {/* ABA 5: TRILHA DE AUDITORIA */}
+      {aba === "auditoria" && (
+        <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3">
+          <h3 className="font-bold text-base">Trilha de Auditoria</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-left">
+                  <th className="p-2 border">Data/Hora</th>
+                  <th className="p-2 border">Tabela</th>
+                  <th className="p-2 border">Ação</th>
+                  <th className="p-2 border">Responsável</th>
+                </tr>
+              </thead>
+              <tbody>
+                {logs.map((lg: any) => (
+                  <tr key={lg.id}>
+                    <td className="p-2 border">{lg.criado_em}</td>
+                    <td className="p-2 border">{lg.tabela_afetada}</td>
+                    <td className="p-2 border font-semibold">{lg.acao}</td>
+                    <td className="p-2 border">{lg.responsavel || "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </main>
   );
 }
