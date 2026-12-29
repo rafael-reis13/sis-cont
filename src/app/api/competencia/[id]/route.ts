@@ -11,12 +11,24 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       LEFT JOIN contrato_unidades u ON u.id = comp.unidade_id
       WHERE comp.id = ${id}
     `;
-    if (!competencia) return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
+    if (!competencia) {
+      return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
+    }
 
     const [contrato] = await sql`SELECT * FROM contratos_gestao WHERE id = ${competencia.contrato_id}`;
-    const unidadesContrato = await sql`SELECT * FROM contrato_unidades WHERE contrato_id = ${competencia.contrato_id} ORDER BY criado_em ASC`;
+    const unidadesContrato = await sql`
+      SELECT * FROM contrato_unidades
+      WHERE contrato_id = ${competencia.contrato_id}
+      ORDER BY criado_em ASC
+    `;
     const [conciliacao] = await sql`SELECT * FROM vw_motor_conciliacao_mensal WHERE competencia_id = ${id}`;
     const repasses = await sql`SELECT * FROM repasses_entradas WHERE competencia_id = ${id} ORDER BY data_credito ASC`;
+    const contas = await sql`
+      SELECT * FROM resumo_bancario_contas
+      WHERE competencia_id = ${id}
+      ORDER BY ordem ASC, finalidade ASC
+    `;
+
     const rubricas = await sql`
       SELECT
         er.*,
@@ -75,7 +87,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
         saldo_final: global - acumulado,
       };
     });
-    const rubricas = await sql`SELECT * FROM execucao_rubricas WHERE competencia_id = ${id} ORDER BY grupo ASC, ordem ASC, nome_rubrica ASC`;
+
     const lancamentos = await sql`
       SELECT l.*, a.tipo_alerta
       FROM lancamentos_despesas l
@@ -102,6 +114,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
+
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
