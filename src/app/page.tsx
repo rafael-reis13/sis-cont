@@ -64,6 +64,7 @@ export default function SisContPage() {
   const [rubricaForm, setRubricaForm] = useState({
     grupo: "A_PESSOAL",
     nome_rubrica: "",
+    valor_global_previsto: "",
     custo_mensal_previsto: "",
     valor_executado: "",
   });
@@ -1131,15 +1132,33 @@ export default function SisContPage() {
               </div>
             )}
 
-            {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO */}
+            {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO + SALDO ACUMULADO */}
             {aba === "rubricas" && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
                 <div className="flex justify-between items-center">
-                  <h3 className="font-bold text-base">{editRubricaId ? "Editando Rubrica" : "Execução por Rubrica (Previsto x Executado)"}</h3>
+                  <h3 className="font-bold text-base">
+                    {editRubricaId ? "Editando Rubrica" : "Execução por Rubrica (Global, Acumulado e Saldo)"}
+                  </h3>
                   {editRubricaId && (
-                    <button type="button" onClick={() => { setEditRubricaId(null); setRubricaForm({ grupo: "A_PESSOAL", nome_rubrica: "", custo_mensal_previsto: "", valor_executado: "" }); }} className="text-xs underline text-slate-600">Cancelar</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditRubricaId(null);
+                        setRubricaForm({
+                          grupo: "A_PESSOAL",
+                          nome_rubrica: "",
+                          valor_global_previsto: "",
+                          custo_mensal_previsto: "",
+                          valor_executado: "",
+                        });
+                      }}
+                      className="text-xs underline text-slate-600"
+                    >
+                      Cancelar
+                    </button>
                   )}
                 </div>
+
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1148,22 +1167,60 @@ export default function SisContPage() {
                       editRubricaId ? "Rubrica atualizada." : "Rubrica adicionada."
                     ).then(() => {
                       setEditRubricaId(null);
-                      setRubricaForm({ grupo: "A_PESSOAL", nome_rubrica: "", custo_mensal_previsto: "", valor_executado: "" });
+                      setRubricaForm({
+                        grupo: "A_PESSOAL",
+                        nome_rubrica: "",
+                        valor_global_previsto: "",
+                        custo_mensal_previsto: "",
+                        valor_executado: "",
+                      });
                     });
                   }}
-                  className="grid grid-cols-1 sm:grid-cols-5 gap-2"
+                  className="grid grid-cols-1 sm:grid-cols-6 gap-2"
                 >
-                  <select value={rubricaForm.grupo} onChange={(e) => setRubricaForm({ ...rubricaForm, grupo: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm">
+                  <select
+                    value={rubricaForm.grupo}
+                    onChange={(e) => setRubricaForm({ ...rubricaForm, grupo: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                  >
                     {["A_PESSOAL", "B_MATERIAIS_MEDICAMENTOS", "C_AREA_APOIO", "RATEIO_CONTRATADA", "INVESTIMENTO"].map((g) => (
                       <option key={g} value={g}>{g}</option>
                     ))}
                   </select>
-                  <input required placeholder="Nome da Rubrica" value={rubricaForm.nome_rubrica} onChange={(e) => setRubricaForm({ ...rubricaForm, nome_rubrica: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm sm:col-span-2" />
-                  <input type="number" step="0.01" placeholder="Previsto (R$)" value={rubricaForm.custo_mensal_previsto} onChange={(e) => setRubricaForm({ ...rubricaForm, custo_mensal_previsto: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
-                  <div className="flex gap-1.5">
-                    <input type="number" step="0.01" placeholder="Executado (R$)" value={rubricaForm.valor_executado} onChange={(e) => setRubricaForm({ ...rubricaForm, valor_executado: e.target.value })} className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm w-full" />
-                    <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 rounded-lg">{editRubricaId ? "Salvar" : "+ Add"}</button>
-                  </div>
+                  <input
+                    required
+                    placeholder="Nome da Rubrica"
+                    value={rubricaForm.nome_rubrica}
+                    onChange={(e) => setRubricaForm({ ...rubricaForm, nome_rubrica: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Valor Global (R$)"
+                    value={rubricaForm.valor_global_previsto}
+                    onChange={(e) => setRubricaForm({ ...rubricaForm, valor_global_previsto: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Prev. Mensal (R$)"
+                    value={rubricaForm.custo_mensal_previsto}
+                    onChange={(e) => setRubricaForm({ ...rubricaForm, custo_mensal_previsto: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Executado Mês (R$)"
+                    value={rubricaForm.valor_executado}
+                    onChange={(e) => setRubricaForm({ ...rubricaForm, valor_executado: e.target.value })}
+                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+                  />
+                  <button type="submit" className="bg-blue-600 text-white text-xs font-semibold px-3 py-2 rounded-lg">
+                    {editRubricaId ? "Salvar" : "+ Add Rubrica"}
+                  </button>
                 </form>
 
                 <div className="overflow-x-auto">
@@ -1172,10 +1229,11 @@ export default function SisContPage() {
                       <tr className="bg-slate-100 text-left">
                         <th className="p-2 border">Grupo</th>
                         <th className="p-2 border">Rubrica</th>
-                        <th className="p-2 border">Previsto</th>
-                        <th className="p-2 border">Executado</th>
-                        <th className="p-2 border">Variação R$</th>
-                        <th className="p-2 border">Var. %</th>
+                        <th className="p-2 border">Valor Global</th>
+                        <th className="p-2 border">Prev. Mensal</th>
+                        <th className="p-2 border">Exec. Mês</th>
+                        <th className="p-2 border">Acumulado até o Mês</th>
+                        <th className="p-2 border">Saldo Final</th>
                         <th className="p-2 border">Ações</th>
                       </tr>
                     </thead>
@@ -1183,11 +1241,14 @@ export default function SisContPage() {
                       {(dados.rubricas || []).map((rb: any) => (
                         <tr key={rb.id}>
                           <td className="p-2 border">{rb.grupo}</td>
-                          <td className="p-2 border">{rb.nome_rubrica}</td>
+                          <td className="p-2 border font-medium">{rb.nome_rubrica}</td>
+                          <td className="p-2 border">{fmtMoeda(rb.valor_global_previsto)}</td>
                           <td className="p-2 border">{fmtMoeda(rb.custo_mensal_previsto)}</td>
-                          <td className="p-2 border font-medium">{fmtMoeda(rb.valor_executado)}</td>
-                          <td className="p-2 border">{fmtMoeda(rb.variacao_valor)}</td>
-                          <td className="p-2 border">{rb.variacao_pct}%</td>
+                          <td className="p-2 border">{fmtMoeda(rb.valor_executado)}</td>
+                          <td className="p-2 border font-semibold text-blue-800">{fmtMoeda(rb.acumulado_ate_mes)}</td>
+                          <td className={`p-2 border font-bold ${Number(rb.saldo_final || 0) < 0 ? "text-red-700" : "text-emerald-700"}`}>
+                            {fmtMoeda(rb.saldo_final)}
+                          </td>
                           <td className="p-2 border space-x-1 whitespace-nowrap">
                             <button
                               type="button"
@@ -1196,6 +1257,7 @@ export default function SisContPage() {
                                 setRubricaForm({
                                   grupo: rb.grupo || "A_PESSOAL",
                                   nome_rubrica: rb.nome_rubrica || "",
+                                  valor_global_previsto: String(rb.valor_global_previsto ?? ""),
                                   custo_mensal_previsto: String(rb.custo_mensal_previsto ?? ""),
                                   valor_executado: String(rb.valor_executado ?? ""),
                                 });
@@ -1204,7 +1266,13 @@ export default function SisContPage() {
                             >
                               Editar
                             </button>
-                            <button type="button" onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "execucao_rubricas", item_id: rb.id }, "Rubrica removida.")} className="px-2 py-0.5 rounded bg-red-600 text-white">Excluir</button>
+                            <button
+                              type="button"
+                              onClick={() => acaoCompetencia({ acao: "excluir_item", tabela: "execucao_rubricas", item_id: rb.id }, "Rubrica removida.")}
+                              className="px-2 py-0.5 rounded bg-red-600 text-white"
+                            >
+                              Excluir
+                            </button>
                           </td>
                         </tr>
                       ))}
