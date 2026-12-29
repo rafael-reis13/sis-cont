@@ -267,12 +267,13 @@ export default function SisContPage() {
     const res = await fetch("/api/contratos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+     body: JSON.stringify({
         tipo: "competencia",
         contrato_id: contratoSelecionadoNovaComp,
         unidade_id: unidadeNovaComp,
         ano: Number(anoComp),
         mes: Number(mesComp),
+        responsavel: responsavel.trim(),
       }),
     });
     const data = await res.json();
