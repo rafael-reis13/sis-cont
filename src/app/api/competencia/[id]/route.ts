@@ -216,23 +216,65 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
 
+  // --- LANÇAMENTOS ---
     if (body.acao === 'add_lancamento') {
+      const principal = Number(body.valor_principal ?? body.valor_despesa ?? 0);
+      const multaJuros = Number(body.valor_multa_juros ?? 0);
+      const totalPago =
+        body.valor_total_pago !== undefined && body.valor_total_pago !== ''
+          ? Number(body.valor_total_pago)
+          : principal + multaJuros;
+
+      const temVedacao = multaJuros > 0;
+      const valorGlosa = multaJuros;
+      const statusRevisao = temVedacao ? 'glosado' : 'conferido';
+      const motivoGlosa = temVedacao
+        ? body.motivo_glosa || 'Glosa automática: pagamento de juros/multa vedado no contrato de gestão.'
+        : null;
+
       await sql`
         INSERT INTO lancamentos_despesas (
           competencia_id, rubrica_id, data_pagamento, tipo_documento, numero_documento,
-          favorecido_informado, fluxo_caixa_categoria, valor_despesa, meio_conciliacao,
-          observacao_conciliacao, status_revisao, responsavel_registro
+          favorecido_informado, fluxo_caixa_categoria,
+          valor_principal, valor_multa_juros, valor_despesa, valor_glosa,
+          meio_conciliacao, observacao_conciliacao, status_revisao, motivo_glosa, responsavel_registro
         ) VALUES (
-          ${id}::uuid, ${body.rubrica_id ? body.rubrica_id : null}::uuid, ${body.data_pagamento}, ${body.tipo_documento || ''},
-          ${body.numero_documento || ''}, ${body.favorecido_informado}, ${body.fluxo_caixa_categoria || ''},
-          ${Number(body.valor_despesa || 0)}, ${body.meio_conciliacao || ''},
-          ${body.observacao_conciliacao || ''}, 'conferido', ${resp}
+          ${id}::uuid,
+          ${body.rubrica_id ? body.rubrica_id : null}::uuid,
+          ${body.data_pagamento},
+          ${body.tipo_documento || ''},
+          ${body.numero_documento || ''},
+          ${body.favorecido_informado},
+          ${body.fluxo_caixa_categoria || ''},
+          ${principal},
+          ${multaJuros},
+          ${totalPago},
+          ${valorGlosa},
+          ${body.meio_conciliacao || ''},
+          ${body.observacao_conciliacao || ''},
+          ${statusRevisao},
+          ${motivoGlosa},
+          ${resp}
         )
       `;
       return NextResponse.json({ ok: true });
     }
 
     if (body.acao === 'edit_lancamento') {
+      const principal = Number(body.valor_principal ?? body.valor_despesa ?? 0);
+      const multaJuros = Number(body.valor_multa_juros ?? 0);
+      const totalPago =
+        body.valor_total_pago !== undefined && body.valor_total_pago !== ''
+          ? Number(body.valor_total_pago)
+          : principal + multaJuros;
+
+      const temVedacao = multaJuros > 0;
+      const valorGlosa = multaJuros;
+      const statusRevisao = temVedacao ? 'glosado' : (body.status_revisao || 'conferido');
+      const motivoGlosa = temVedacao
+        ? body.motivo_glosa || 'Glosa automática: pagamento de juros/multa vedado no contrato de gestão.'
+        : (body.motivo_glosa ?? null);
+
       await sql`
         UPDATE lancamentos_despesas
         SET data_pagamento = ${body.data_pagamento},
@@ -240,9 +282,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             numero_documento = ${body.numero_documento || ''},
             favorecido_informado = ${body.favorecido_informado},
             fluxo_caixa_categoria = ${body.fluxo_caixa_categoria || ''},
-            valor_despesa = ${Number(body.valor_despesa || 0)},
+            valor_principal = ${principal},
+            valor_multa_juros = ${multaJuros},
+            valor_despesa = ${totalPago},
+            valor_glosa = ${valorGlosa},
             meio_conciliacao = ${body.meio_conciliacao || ''},
             observacao_conciliacao = ${body.observacao_conciliacao || ''},
+            status_revisao = ${statusRevisao},
+            motivo_glosa = ${motivoGlosa},
             responsavel_registro = ${resp}
         WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid
       `;
