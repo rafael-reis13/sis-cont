@@ -67,7 +67,7 @@ export async function POST(req: Request) {
       for (const u of unidades) {
         await sql`
           INSERT INTO contrato_unidades (contrato_id, nome_unidade, cnpj_cnes, endereco)
-          VALUES (${novo.id}, ${u.nome_unidade.trim()}, ${u.cnpj_cnes || ''}, ${u.endereco || ''})
+          VALUES (${novo.id}::uuid, ${u.nome_unidade.trim()}, ${u.cnpj_cnes || ''}, ${u.endereco || ''})
         `;
       }
 
@@ -76,11 +76,56 @@ export async function POST(req: Request) {
 
     if (body.tipo === 'competencia') {
       const unidadeId = body.unidade_id && body.unidade_id !== 'CONSOLIDADO' ? body.unidade_id : null;
+      const anoNovo = Number(body.ano);
+      const mesNovo = Number(body.mes);
+
       const [novaComp] = await sql`
         INSERT INTO competencias (contrato_id, unidade_id, ano, mes, status)
-        VALUES (${body.contrato_id}, ${unidadeId}, ${Number(body.ano)}, ${Number(body.mes)}, 'em_revisao')
+        VALUES (${body.contrato_id}::uuid, ${unidadeId}::uuid, ${anoNovo}, ${mesNovo}, 'em_revisao')
         RETURNING *
       `;
+
+      const [compAnterior] = await sql`
+        SELECT id
+        FROM competencias
+        WHERE contrato_id = ${body.contrato_id}::uuid
+          AND unidade_id IS NOT DISTINCT FROM ${unidadeId}::uuid
+          AND (ano < ${anoNovo} OR (ano = ${anoNovo} AND mes < ${mesNovo}))
+        ORDER BY ano DESC, mes DESC
+        LIMIT 1
+      `;
+
+      if (compAnterior?.id) {
+        const rubricasAnteriores = await sql`
+          SELECT grupo, nome_rubrica, valor_global_previsto, custo_mensal_previsto
+          FROM execucao_rubricas
+          WHERE competencia_id = ${compAnterior.id}::uuid
+          ORDER BY grupo ASC, nome_rubrica ASC
+        `;
+
+        for (const rb of rubricasAnteriores) {
+          await sql`
+            INSERT INTO execucao_rubricas (
+              competencia_id,
+              grupo,
+              nome_rubrica,
+              valor_global_previsto,
+              custo_mensal_previsto,
+              valor_executado,
+              responsavel_registro
+            ) VALUES (
+              ${novaComp.id}::uuid,
+              ${rb.grupo},
+              ${rb.nome_rubrica},
+              ${Number(rb.valor_global_previsto || 0)},
+              ${Number(rb.custo_mensal_previsto || 0)},
+              0,
+              ${body.responsavel || 'Clonagem automática de competência'}
+            )
+          `;
+        }
+      }
+
       return NextResponse.json(novaComp);
     }
 
