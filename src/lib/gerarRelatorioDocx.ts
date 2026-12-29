@@ -163,14 +163,14 @@ export async function exportarRelatorioDocx(dados: any) {
 
           new Paragraph({ text: "5. EXECUÇÃO POR RUBRICA (PREVISTO x EXECUTADO)", heading: HeadingLevel.HEADING_2, spacing: { before: 200 } }),
           criarTabelaSimples(
-            ["Grupo", "Rubrica", "Previsto", "Executado", "Variação R$", "Var. %"],
+            ["Grupo", "Rubrica", "Valor Global", "Exec. Mês", "Acumulado até o Mês", "Saldo Final"],
             (rubricas || []).map((rb: any) => [
               rb.grupo,
               rb.nome_rubrica,
-              fmtMoeda(rb.custo_mensal_previsto),
+              fmtMoeda(rb.valor_global_previsto),
               fmtMoeda(rb.valor_executado),
-              fmtMoeda(rb.variacao_valor),
-              `${rb.variacao_pct ?? 0}%`,
+              fmtMoeda(rb.acumulado_ate_mes),
+              fmtMoeda(rb.saldo_final),
             ])
           ),
 
