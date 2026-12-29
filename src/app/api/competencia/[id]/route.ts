@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 
+const UUID_NULO = '00000000-0000-0000-0000-000000000000';
+
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
@@ -9,24 +11,34 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       SELECT comp.*, u.nome_unidade AS unidade_especifica_nome, u.cnpj_cnes AS unidade_especifica_cnpj
       FROM competencias comp
       LEFT JOIN contrato_unidades u ON u.id = comp.unidade_id
-      WHERE comp.id = ${id}
+      WHERE comp.id = ${id}::uuid
     `;
     if (!competencia) {
       return NextResponse.json({ error: 'Competência não encontrada' }, { status: 404 });
     }
 
-    const [contrato] = await sql`SELECT * FROM contratos_gestao WHERE id = ${competencia.contrato_id}`;
+    const unidadeIdFiltro = competencia.unidade_id || null;
+
+    const [contrato] = await sql`
+      SELECT * FROM contratos_gestao WHERE id = ${competencia.contrato_id}::uuid
+    `;
     const unidadesContrato = await sql`
       SELECT * FROM contrato_unidades
-      WHERE contrato_id = ${competencia.contrato_id}
+      WHERE contrato_id = ${competencia.contrato_id}::uuid
       ORDER BY criado_em ASC
     `;
-    const [conciliacao] = await sql`SELECT * FROM vw_motor_conciliacao_mensal WHERE competencia_id = ${id}`;
-    const repasses = await sql`SELECT * FROM repasses_entradas WHERE competencia_id = ${id} ORDER BY data_credito ASC`;
+    const [conciliacao] = await sql`
+      SELECT * FROM vw_motor_conciliacao_mensal WHERE competencia_id = ${id}::uuid
+    `;
+    const repasses = await sql`
+      SELECT * FROM repasses_entradas
+      WHERE competencia_id = ${id}::uuid
+      ORDER BY data_credito ASC
+    `;
     const contas = await sql`
       SELECT * FROM resumo_bancario_contas
-      WHERE competencia_id = ${id}
-      ORDER BY ordem ASC, finalidade ASC
+      WHERE competencia_id = ${id}::uuid
+      ORDER BY finalidade ASC
     `;
 
     const rubricas = await sql`
@@ -38,8 +50,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
             SELECT MAX(er2.valor_global_previsto)
             FROM execucao_rubricas er2
             JOIN competencias c2 ON c2.id = er2.competencia_id
-            WHERE c2.contrato_id = ${competencia.contrato_id}
-              AND COALESCE(c2.unidade_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(${competencia.unidade_id}, '00000000-0000-0000-0000-000000000000'::uuid)
+            WHERE c2.contrato_id = ${competencia.contrato_id}::uuid
+              AND COALESCE(c2.unidade_id, ${UUID_NULO}::uuid) = COALESCE(${unidadeIdFiltro}::uuid, ${UUID_NULO}::uuid)
               AND er2.grupo = er.grupo
               AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
           ),
@@ -50,8 +62,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
             SELECT SUM(er2.valor_executado)
             FROM execucao_rubricas er2
             JOIN competencias c2 ON c2.id = er2.competencia_id
-            WHERE c2.contrato_id = ${competencia.contrato_id}
-              AND COALESCE(c2.unidade_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(${competencia.unidade_id}, '00000000-0000-0000-0000-000000000000'::uuid)
+            WHERE c2.contrato_id = ${competencia.contrato_id}::uuid
+              AND COALESCE(c2.unidade_id, ${UUID_NULO}::uuid) = COALESCE(${unidadeIdFiltro}::uuid, ${UUID_NULO}::uuid)
               AND er2.grupo = er.grupo
               AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
               AND (c2.ano < ${competencia.ano} OR (c2.ano = ${competencia.ano} AND c2.mes <= ${competencia.mes}))
@@ -63,8 +75,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
             SELECT SUM(er2.valor_executado)
             FROM execucao_rubricas er2
             JOIN competencias c2 ON c2.id = er2.competencia_id
-            WHERE c2.contrato_id = ${competencia.contrato_id}
-              AND COALESCE(c2.unidade_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(${competencia.unidade_id}, '00000000-0000-0000-0000-000000000000'::uuid)
+            WHERE c2.contrato_id = ${competencia.contrato_id}::uuid
+              AND COALESCE(c2.unidade_id, ${UUID_NULO}::uuid) = COALESCE(${unidadeIdFiltro}::uuid, ${UUID_NULO}::uuid)
               AND er2.grupo = er.grupo
               AND UPPER(TRIM(er2.nome_rubrica)) = UPPER(TRIM(er.nome_rubrica))
               AND (c2.ano < ${competencia.ano} OR (c2.ano = ${competencia.ano} AND c2.mes < ${competencia.mes}))
@@ -72,8 +84,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
           0
         ) AS acumulado_anterior
       FROM execucao_rubricas er
-      WHERE er.competencia_id = ${id}
-      ORDER BY er.grupo ASC, er.ordem ASC, er.nome_rubrica ASC
+      WHERE er.competencia_id = ${id}::uuid
+      ORDER BY er.grupo ASC, er.nome_rubrica ASC
     `;
 
     const rubricasComSaldo = rubricas.map((rb: any) => {
@@ -92,11 +104,15 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       SELECT l.*, a.tipo_alerta
       FROM lancamentos_despesas l
       LEFT JOIN vw_alertas_inconsistencias a ON a.lancamento_id = l.id
-      WHERE l.competencia_id = ${id}
+      WHERE l.competencia_id = ${id}::uuid
       ORDER BY l.data_pagamento ASC, l.criado_em ASC
     `;
-    const divergencias = await sql`SELECT * FROM conciliacao_divergencias WHERE competencia_id = ${id}`;
-    const logs = await sql`SELECT * FROM audit_logs WHERE competencia_id = ${id} ORDER BY criado_em DESC LIMIT 150`;
+    const divergencias = await sql`
+      SELECT * FROM conciliacao_divergencias WHERE competencia_id = ${id}::uuid
+    `;
+    const logs = await sql`
+      SELECT * FROM audit_logs WHERE competencia_id = ${id}::uuid ORDER BY criado_em DESC LIMIT 150
+    `;
 
     return NextResponse.json({
       contrato,
@@ -125,7 +141,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (body.acao === 'add_repasse') {
       await sql`
         INSERT INTO repasses_entradas (competencia_id, data_credito, descricao, valor, responsavel_registro)
-        VALUES (${id}, ${body.data_credito}, ${body.descricao || 'Repasse Contrato de Gestão'}, ${Number(body.valor || 0)}, ${resp})
+        VALUES (${id}::uuid, ${body.data_credito}, ${body.descricao || 'Repasse Contrato de Gestão'}, ${Number(body.valor || 0)}, ${resp})
       `;
       return NextResponse.json({ ok: true });
     }
@@ -137,7 +153,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             descricao = ${body.descricao || 'Repasse Contrato de Gestão'},
             valor = ${Number(body.valor || 0)},
             responsavel_registro = ${resp}
-        WHERE id = ${body.item_id} AND competencia_id = ${id}
+        WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid
       `;
       return NextResponse.json({ ok: true });
     }
@@ -149,7 +165,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           competencia_id, finalidade, tipo_conta, numero_conta,
           saldo_inicial, entradas, saidas, receitas_financeiras, saldo_final, responsavel_registro
         ) VALUES (
-          ${id}, ${body.finalidade}, ${body.tipo_conta}, ${body.numero_conta || ''},
+          ${id}::uuid, ${body.finalidade}, ${body.tipo_conta}, ${body.numero_conta || ''},
           ${Number(body.saldo_inicial || 0)}, ${Number(body.entradas || 0)}, ${Number(body.saidas || 0)},
           ${Number(body.receitas_financeiras || 0)}, ${Number(body.saldo_final || 0)}, ${resp}
         )
@@ -169,7 +185,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             receitas_financeiras = ${Number(body.receitas_financeiras || 0)},
             saldo_final = ${Number(body.saldo_final || 0)},
             responsavel_registro = ${resp}
-        WHERE id = ${body.item_id} AND competencia_id = ${id}
+        WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid
       `;
       return NextResponse.json({ ok: true });
     }
@@ -181,7 +197,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           competencia_id, grupo, nome_rubrica, valor_global_previsto,
           custo_mensal_previsto, valor_executado, responsavel_registro
         ) VALUES (
-          ${id}, ${body.grupo}, ${body.nome_rubrica},
+          ${id}::uuid, ${body.grupo}, ${body.nome_rubrica},
           ${Number(body.valor_global_previsto || 0)},
           ${Number(body.custo_mensal_previsto || 0)}, ${Number(body.valor_executado || 0)}, ${resp}
         )
@@ -198,7 +214,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             custo_mensal_previsto = ${Number(body.custo_mensal_previsto || 0)},
             valor_executado = ${Number(body.valor_executado || 0)},
             responsavel_registro = ${resp}
-        WHERE id = ${body.item_id} AND competencia_id = ${id}
+        WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid
       `;
       return NextResponse.json({ ok: true });
     }
@@ -211,7 +227,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           favorecido_informado, fluxo_caixa_categoria, valor_despesa, meio_conciliacao,
           observacao_conciliacao, status_revisao, responsavel_registro
         ) VALUES (
-          ${id}, ${body.rubrica_id || null}, ${body.data_pagamento}, ${body.tipo_documento || ''},
+          ${id}::uuid, ${body.rubrica_id ? body.rubrica_id : null}::uuid, ${body.data_pagamento}, ${body.tipo_documento || ''},
           ${body.numero_documento || ''}, ${body.favorecido_informado}, ${body.fluxo_caixa_categoria || ''},
           ${Number(body.valor_despesa || 0)}, ${body.meio_conciliacao || ''},
           ${body.observacao_conciliacao || ''}, 'conferido', ${resp}
@@ -232,7 +248,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             meio_conciliacao = ${body.meio_conciliacao || ''},
             observacao_conciliacao = ${body.observacao_conciliacao || ''},
             responsavel_registro = ${resp}
-        WHERE id = ${body.item_id} AND competencia_id = ${id}
+        WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid
       `;
       return NextResponse.json({ ok: true });
     }
@@ -243,7 +259,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         SET status_revisao = ${body.status_revisao},
             motivo_glosa = ${body.motivo_glosa || null},
             responsavel_registro = ${resp}
-        WHERE id = ${body.lancamento_id} AND competencia_id = ${id}
+        WHERE id = ${body.lancamento_id}::uuid AND competencia_id = ${id}::uuid
       `;
       return NextResponse.json({ ok: true });
     }
@@ -254,7 +270,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         INSERT INTO conciliacao_divergencias (
           competencia_id, eixo, valor_planilha_d, valor_planilha_k, justificativa, responsavel_registro
         ) VALUES (
-          ${id}, ${body.eixo}, ${Number(body.valor_planilha_d || 0)}, ${Number(body.valor_planilha_k || 0)},
+          ${id}::uuid, ${body.eixo}, ${Number(body.valor_planilha_d || 0)}, ${Number(body.valor_planilha_k || 0)},
           ${body.justificativa || ''}, ${resp}
         )
         ON CONFLICT (competencia_id, eixo) DO UPDATE SET
@@ -269,18 +285,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // --- EXCLUSÃO DE QUALQUER ITEM DA COMPETÊNCIA ---
     if (body.acao === 'excluir_item') {
       if (body.tabela === 'lancamentos_despesas') {
-        await sql`UPDATE lancamentos_despesas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
-        await sql`DELETE FROM lancamentos_despesas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+        await sql`UPDATE lancamentos_despesas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}::uuid`;
+        await sql`DELETE FROM lancamentos_despesas WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid`;
       } else if (body.tabela === 'execucao_rubricas') {
-        await sql`UPDATE execucao_rubricas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
-        await sql`DELETE FROM execucao_rubricas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+        await sql`UPDATE execucao_rubricas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}::uuid`;
+        await sql`DELETE FROM execucao_rubricas WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid`;
       } else if (body.tabela === 'resumo_bancario_contas') {
-        await sql`UPDATE resumo_bancario_contas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}`;
-        await sql`DELETE FROM resumo_bancario_contas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+        await sql`UPDATE resumo_bancario_contas SET responsavel_registro = ${resp} WHERE id = ${body.item_id}::uuid`;
+        await sql`DELETE FROM resumo_bancario_contas WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid`;
       } else if (body.tabela === 'repasses_entradas') {
-        await sql`DELETE FROM repasses_entradas WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+        await sql`DELETE FROM repasses_entradas WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid`;
       } else if (body.tabela === 'conciliacao_divergencias') {
-        await sql`DELETE FROM conciliacao_divergencias WHERE id = ${body.item_id} AND competencia_id = ${id}`;
+        await sql`DELETE FROM conciliacao_divergencias WHERE id = ${body.item_id}::uuid AND competencia_id = ${id}::uuid`;
       }
       return NextResponse.json({ ok: true });
     }
@@ -295,7 +311,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             texto_conclusao = ${body.texto_conclusao || ''},
             responsavel_parecer = ${resp},
             status = ${body.status || 'fechado'}
-        WHERE id = ${id}
+        WHERE id = ${id}::uuid
       `;
       return NextResponse.json({ ok: true });
     }
