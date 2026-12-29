@@ -1631,204 +1631,428 @@ export default function SisContPage() {
         </section>
       )}
 
-      {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO + SALDO ACUMULADO */}
-      {aba === "rubricas" && (
-        <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-          <div className="flex justify-between items-center">
-            <h3 className="font-bold text-base">
-              {editRubricaId
-                ? "Editando Rubrica"
-                : "Execução por Rubrica (Global, Acumulado e Saldo)"}
-            </h3>
-            {editRubricaId && (
-              <button
-                type="button"
-                onClick={() => {
+      {/* ABA 3: RUBRICAS PREVISTO x EXECUTADO + SALDO POR GRUPO E TOTAL */}
+      {aba === "rubricas" && (() => {
+        const resumoPorGrupo = Object.values(
+          rubricas.reduce((acc: Record<string, any>, rb: any) => {
+            const g = rb.grupo || "OUTROS";
+            if (!acc[g]) {
+              acc[g] = {
+                grupo: g,
+                qtd: 0,
+                global: 0,
+                prevMensal: 0,
+                execMes: 0,
+                acumulado: 0,
+                saldoFinal: 0,
+              };
+            }
+            acc[g].qtd += 1;
+            acc[g].global += Number(rb.valor_global_previsto || 0);
+            acc[g].prevMensal += Number(rb.custo_mensal_previsto || 0);
+            acc[g].execMes += Number(rb.valor_executado || 0);
+            acc[g].acumulado += Number(rb.acumulado_ate_mes || 0);
+            acc[g].saldoFinal += Number(rb.saldo_final || 0);
+            return acc;
+          }, {})
+        ).sort((a: any, b: any) => String(a.grupo).localeCompare(String(b.grupo)));
+
+        const totalGeral = resumoPorGrupo.reduce(
+          (acc: any, g: any) => ({
+            global: acc.global + g.global,
+            prevMensal: acc.prevMensal + g.prevMensal,
+            execMes: acc.execMes + g.execMes,
+            acumulado: acc.acumulado + g.acumulado,
+            saldoFinal: acc.saldoFinal + g.saldoFinal,
+          }),
+          { global: 0, prevMensal: 0, execMes: 0, acumulado: 0, saldoFinal: 0 }
+        );
+
+        const totalEstourado =
+          totalGeral.prevMensal > 0 && totalGeral.execMes > totalGeral.prevMensal;
+
+        return (
+          <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-5">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <h3 className="font-bold text-base">
+                {editRubricaId
+                  ? "Editando Rubrica"
+                  : "Execução por Rubrica (Global, Acumulado e Saldo)"}
+              </h3>
+              <div className="flex items-center gap-2">
+                <span className="text-xs px-2.5 py-1 rounded-full bg-red-50 text-red-700 border border-red-200 font-medium">
+                  Em vermelho: execução acima do previsto
+                </span>
+                {editRubricaId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditRubricaId(null);
+                      setRubricaForm(vazioRubricaForm());
+                    }}
+                    className="text-xs underline text-slate-600"
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Formulário */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                acaoCompetencia(
+                  {
+                    acao: editRubricaId ? "edit_rubrica" : "add_rubrica",
+                    item_id: editRubricaId,
+                    ...rubricaForm,
+                  },
+                  editRubricaId ? "Rubrica atualizada." : "Rubrica adicionada."
+                ).then(() => {
                   setEditRubricaId(null);
                   setRubricaForm(vazioRubricaForm());
-                }}
-                className="text-xs underline text-slate-600"
+                });
+              }}
+              className="grid grid-cols-1 sm:grid-cols-6 gap-2"
+            >
+              <select
+                value={rubricaForm.grupo}
+                onChange={(e) =>
+                  setRubricaForm({ ...rubricaForm, grupo: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
               >
-                Cancelar
-              </button>
-            )}
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              acaoCompetencia(
-                {
-                  acao: editRubricaId ? "edit_rubrica" : "add_rubrica",
-                  item_id: editRubricaId,
-                  ...rubricaForm,
-                },
-                editRubricaId ? "Rubrica atualizada." : "Rubrica adicionada."
-              ).then(() => {
-                setEditRubricaId(null);
-                setRubricaForm(vazioRubricaForm());
-              });
-            }}
-            className="grid grid-cols-1 sm:grid-cols-6 gap-2"
-          >
-            <select
-              value={rubricaForm.grupo}
-              onChange={(e) =>
-                setRubricaForm({ ...rubricaForm, grupo: e.target.value })
-              }
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-            >
-              {[
-                "A_PESSOAL",
-                "B_MATERIAIS_MEDICAMENTOS",
-                "C_AREA_APOIO",
-                "RATEIO_CONTRATADA",
-                "INVESTIMENTO",
-              ].map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-            <input
-              required
-              placeholder="Nome da Rubrica"
-              value={rubricaForm.nome_rubrica}
-              onChange={(e) =>
-                setRubricaForm({ ...rubricaForm, nome_rubrica: e.target.value })
-              }
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-            />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Valor Global (R$)"
-              value={rubricaForm.valor_global_previsto}
-              onChange={(e) =>
-                setRubricaForm({
-                  ...rubricaForm,
-                  valor_global_previsto: e.target.value,
-                })
-              }
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-            />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Prev. Mensal (R$)"
-              value={rubricaForm.custo_mensal_previsto}
-              onChange={(e) =>
-                setRubricaForm({
-                  ...rubricaForm,
-                  custo_mensal_previsto: e.target.value,
-                })
-              }
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-            />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Executado Mês (R$)"
-              value={rubricaForm.valor_executado}
-              onChange={(e) =>
-                setRubricaForm({
-                  ...rubricaForm,
-                  valor_executado: e.target.value,
-                })
-              }
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
-            />
-            <button
-              type="submit"
-              className="bg-blue-600 text-white text-xs font-semibold px-3 py-2 rounded-lg"
-            >
-              {editRubricaId ? "Salvar" : "+ Add Rubrica"}
-            </button>
-          </form>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100 text-left">
-                  <th className="p-2 border">Grupo</th>
-                  <th className="p-2 border">Rubrica</th>
-                  <th className="p-2 border">Valor Global</th>
-                  <th className="p-2 border">Prev. Mensal</th>
-                  <th className="p-2 border">Exec. Mês</th>
-                  <th className="p-2 border">Acumulado até o Mês</th>
-                  <th className="p-2 border">Saldo Final</th>
-                  <th className="p-2 border">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rubricas.map((rb: any) => (
-                  <tr key={rb.id}>
-                    <td className="p-2 border">{rb.grupo}</td>
-                    <td className="p-2 border font-medium">{rb.nome_rubrica}</td>
-                    <td className="p-2 border">
-                      {fmtMoeda(rb.valor_global_previsto)}
-                    </td>
-                    <td className="p-2 border">
-                      {fmtMoeda(rb.custo_mensal_previsto)}
-                    </td>
-                    <td className="p-2 border">{fmtMoeda(rb.valor_executado)}</td>
-                    <td className="p-2 border font-semibold text-blue-800">
-                      {fmtMoeda(rb.acumulado_ate_mes)}
-                    </td>
-                    <td
-                      className={`p-2 border font-bold ${
-                        Number(rb.saldo_final || 0) < 0
-                          ? "text-red-700"
-                          : "text-emerald-700"
-                      }`}
-                    >
-                      {fmtMoeda(rb.saldo_final)}
-                    </td>
-                    <td className="p-2 border space-x-1 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditRubricaId(rb.id);
-                          setRubricaForm({
-                            grupo: rb.grupo || "A_PESSOAL",
-                            nome_rubrica: rb.nome_rubrica || "",
-                            valor_global_previsto: String(
-                              rb.valor_global_previsto ?? ""
-                            ),
-                            custo_mensal_previsto: String(
-                              rb.custo_mensal_previsto ?? ""
-                            ),
-                            valor_executado: String(rb.valor_executado ?? ""),
-                          });
-                        }}
-                        className="px-2 py-0.5 rounded bg-slate-700 text-white"
-                      >
-                        Editar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          acaoCompetencia(
-                            {
-                              acao: "excluir_item",
-                              tabela: "execucao_rubricas",
-                              item_id: rb.id,
-                            },
-                            "Rubrica removida."
-                          )
-                        }
-                        className="px-2 py-0.5 rounded bg-red-600 text-white"
-                      >
-                        Excluir
-                      </button>
-                    </td>
-                  </tr>
+                {[
+                  "A_PESSOAL",
+                  "B_MATERIAIS_MEDICAMENTOS",
+                  "C_AREA_APOIO",
+                  "RATEIO_CONTRATADA",
+                  "INVESTIMENTO",
+                ].map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+              </select>
+              <input
+                required
+                placeholder="Nome da Rubrica"
+                value={rubricaForm.nome_rubrica}
+                onChange={(e) =>
+                  setRubricaForm({ ...rubricaForm, nome_rubrica: e.target.value })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Valor Global (R$)"
+                value={rubricaForm.valor_global_previsto}
+                onChange={(e) =>
+                  setRubricaForm({
+                    ...rubricaForm,
+                    valor_global_previsto: e.target.value,
+                  })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Prev. Mensal (R$)"
+                value={rubricaForm.custo_mensal_previsto}
+                onChange={(e) =>
+                  setRubricaForm({
+                    ...rubricaForm,
+                    custo_mensal_previsto: e.target.value,
+                  })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Executado Mês (R$)"
+                value={rubricaForm.valor_executado}
+                onChange={(e) =>
+                  setRubricaForm({
+                    ...rubricaForm,
+                    valor_executado: e.target.value,
+                  })
+                }
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"
+              />
+              <button
+                type="submit"
+                className="bg-blue-600 text-white text-xs font-semibold px-3 py-2 rounded-lg"
+              >
+                {editRubricaId ? "Salvar" : "+ Add Rubrica"}
+              </button>
+            </form>
+
+            {/* Resumo Automático por Grupo + Total Geral */}
+            {resumoPorGrupo.length > 0 && (
+              <div className="space-y-3">
+                <div className="text-xs font-semibold text-slate-700">
+                  Resumo Automático por Grupo
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {resumoPorGrupo.map((g: any) => {
+                    const estourado =
+                      g.prevMensal > 0 && g.execMes > g.prevMensal;
+                    return (
+                      <div
+                        key={g.grupo}
+                        className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
+                          estourado || g.saldoFinal < 0
+                            ? "bg-red-50 border-red-200"
+                            : "bg-slate-50 border-slate-200"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">
+                            {g.grupo} ({g.qtd})
+                          </span>
+                          {estourado && (
+                            <span className="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">
+                              ACIMA DO PREVISTO
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-1">
+                          <span className="text-slate-600">Valor Global:</span>
+                          <span className="text-right font-medium">
+                            {fmtMoeda(g.global)}
+                          </span>
+                          <span className="text-slate-600">Prev. Mensal:</span>
+                          <span className="text-right font-medium">
+                            {fmtMoeda(g.prevMensal)}
+                          </span>
+                          <span className="text-slate-600">Exec. Mês:</span>
+                          <span
+                            className={`text-right font-bold ${
+                              estourado ? "text-red-700" : "text-slate-900"
+                            }`}
+                          >
+                            {fmtMoeda(g.execMes)}
+                          </span>
+                          <span className="text-slate-600">Acumulado:</span>
+                          <span className="text-right font-semibold text-blue-800">
+                            {fmtMoeda(g.acumulado)}
+                          </span>
+                          <span className="text-slate-600 font-semibold">
+                            Saldo do Grupo:
+                          </span>
+                          <span
+                            className={`text-right font-bold ${
+                              g.saldoFinal < 0
+                                ? "text-red-700"
+                                : "text-emerald-700"
+                            }`}
+                          >
+                            {fmtMoeda(g.saldoFinal)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Card do Total Geral de Todas as Rubricas */}
+                  <div
+                    className={`rounded-xl border-2 p-3.5 text-xs space-y-1.5 ${
+                      totalEstourado || totalGeral.saldoFinal < 0
+                        ? "bg-red-50 border-red-400"
+                        : "bg-slate-900 text-white border-slate-900"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold uppercase tracking-wide">
+                        TOTAL GERAL ({rubricas.length} rubricas)
+                      </span>
+                      {totalEstourado && (
+                        <span className="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">
+                          ESTOURADO
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-1">
+                      <span className="opacity-80">Global Total:</span>
+                      <span className="text-right font-medium">
+                        {fmtMoeda(totalGeral.global)}
+                      </span>
+                      <span className="opacity-80">Prev. Mensal Total:</span>
+                      <span className="text-right font-medium">
+                        {fmtMoeda(totalGeral.prevMensal)}
+                      </span>
+                      <span className="opacity-80">Exec. Mês Total:</span>
+                      <span
+                        className={`text-right font-bold ${
+                          totalEstourado ? "text-red-600" : ""
+                        }`}
+                      >
+                        {fmtMoeda(totalGeral.execMes)}
+                      </span>
+                      <span className="opacity-80">Acumulado Total:</span>
+                      <span className="text-right font-semibold">
+                        {fmtMoeda(totalGeral.acumulado)}
+                      </span>
+                      <span className="font-bold">Saldo Total:</span>
+                      <span
+                        className={`text-right font-bold ${
+                          totalGeral.saldoFinal < 0
+                            ? "text-red-600"
+                            : totalEstourado
+                            ? "text-emerald-700"
+                            : "text-emerald-300"
+                        }`}
+                      >
+                        {fmtMoeda(totalGeral.saldoFinal)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tabela Detalhada */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-left">
+                    <th className="p-2 border">Grupo</th>
+                    <th className="p-2 border">Rubrica</th>
+                    <th className="p-2 border">Valor Global</th>
+                    <th className="p-2 border">Prev. Mensal</th>
+                    <th className="p-2 border">Exec. Mês</th>
+                    <th className="p-2 border">Acumulado até o Mês</th>
+                    <th className="p-2 border">Saldo Final</th>
+                    <th className="p-2 border">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rubricas.map((rb: any) => {
+                    const prev = Number(rb.custo_mensal_previsto || 0);
+                    const exec = Number(rb.valor_executado || 0);
+                    const saldo = Number(rb.saldo_final || 0);
+                    const excedeuPrevisto = prev > 0 && exec > prev;
+                    return (
+                      <tr
+                        key={rb.id}
+                        className={excedeuPrevisto ? "bg-red-50/70" : ""}
+                      >
+                        <td className="p-2 border">{rb.grupo}</td>
+                        <td className="p-2 border font-medium">
+                          {rb.nome_rubrica}
+                          {excedeuPrevisto && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">
+                              Acima do previsto
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-2 border">
+                          {fmtMoeda(rb.valor_global_previsto)}
+                        </td>
+                        <td className="p-2 border">{fmtMoeda(prev)}</td>
+                        <td
+                          className={`p-2 border font-semibold ${
+                            excedeuPrevisto ? "text-red-700 font-bold" : ""
+                          }`}
+                        >
+                          {fmtMoeda(exec)}
+                        </td>
+                        <td className="p-2 border font-semibold text-blue-800">
+                          {fmtMoeda(rb.acumulado_ate_mes)}
+                        </td>
+                        <td
+                          className={`p-2 border font-bold ${
+                            saldo < 0 ? "text-red-700" : "text-emerald-700"
+                          }`}
+                        >
+                          {fmtMoeda(saldo)}
+                        </td>
+                        <td className="p-2 border space-x-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditRubricaId(rb.id);
+                              setRubricaForm({
+                                grupo: rb.grupo || "A_PESSOAL",
+                                nome_rubrica: rb.nome_rubrica || "",
+                                valor_global_previsto: String(
+                                  rb.valor_global_previsto ?? ""
+                                ),
+                                custo_mensal_previsto: String(
+                                  rb.custo_mensal_previsto ?? ""
+                                ),
+                                valor_executado: String(rb.valor_executado ?? ""),
+                              });
+                            }}
+                            className="px-2 py-0.5 rounded bg-slate-700 text-white"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              acaoCompetencia(
+                                {
+                                  acao: "excluir_item",
+                                  tabela: "execucao_rubricas",
+                                  item_id: rb.id,
+                                },
+                                "Rubrica removida."
+                              )
+                            }
+                            className="px-2 py-0.5 rounded bg-red-600 text-white"
+                          >
+                            Excluir
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                {rubricas.length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-900 text-white font-bold">
+                      <td className="p-2 border" colSpan={2}>
+                        TOTAL GERAL DE TODAS AS RUBRICAS
+                      </td>
+                      <td className="p-2 border">
+                        {fmtMoeda(totalGeral.global)}
+                      </td>
+                      <td className="p-2 border">
+                        {fmtMoeda(totalGeral.prevMensal)}
+                      </td>
+                      <td
+                        className={`p-2 border ${
+                          totalEstourado ? "text-red-300" : ""
+                        }`}
+                      >
+                        {fmtMoeda(totalGeral.execMes)}
+                      </td>
+                      <td className="p-2 border">
+                        {fmtMoeda(totalGeral.acumulado)}
+                      </td>
+                      <td
+                        className={`p-2 border ${
+                          totalGeral.saldoFinal < 0
+                            ? "text-red-300"
+                            : "text-emerald-300"
+                        }`}
+                      >
+                        {fmtMoeda(totalGeral.saldoFinal)}
+                      </td>
+                      <td className="p-2 border">-</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ABA 4: DIVERGÊNCIAS E PARECER */}
       {aba === "divergencias" && (
